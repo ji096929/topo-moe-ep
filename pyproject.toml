@@ -1,0 +1,37 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "topo-moe-ep"
+version = "0.1.0"
+description = "Topology-Aware EPLB, Load-Balanced Source-Aware Routing, and Two-Batch Overlap for Hierarchical MoE Expert Parallelism"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "Apache-2.0" }
+authors = [
+    { name = "topo-moe-ep contributors" },
+]
+dependencies = [
+    "torch>=2.4.0",
+    "numpy>=1.24.0",
+]
+
+[project.optional-dependencies]
+full = [
+    "scipy>=1.11.0",
+    "safetensors>=0.4.0",
+    "transformers>=4.51.0",
+]
+dev = [
+    "pytest>=8.0.0",
+    "scipy>=1.11.0",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+addopts = "-v --tb=short"

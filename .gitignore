@@ -1,0 +1,65 @@
+# Python & virtual environments
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+venv/
+ENV/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Model weights, checkpoints & large binary artifacts
+*.safetensors
+*.safetensors.incomplete
+*.bin
+*.pt
+*.pth
+*.ckpt
+*.gguf
+*.onnx
+*.tar
+*.tar.gz
+*.zip
+checkpoints/
+dcp_ckpts/
+models/
+
+# Traces, profiles, logs & benchmark raw outputs
+*.json.gz
+*.trace.json
+*.pftrace
+*.nsys-rep
+*.ncu-rep
+traces/
+profiles/
+results/
+*.log
+*.out
+
+# Credentials, secrets & SSH keys
+.env
+.env.*
+*.pem
+*.key
+id_rsa*
+id_ed25519*
+*secret*
+*password*
+*credentials*
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+*.swo
+NUL

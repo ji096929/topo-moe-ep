@@ -1,0 +1,6 @@
+tag,parallel_mode,world_size,num_layers,mccl_proto,mccl_buffsize,mccl_channels,mean_step_ms,tokens_per_sec,achieved_tflops_per_gpu,mfu_100tf_pct,mfu_76_26tf_pct,peak_mem_allocated_gb,peak_mem_reserved_gb,exposed_mccl_pct,top_mccl_kernel
+pure_default_unconfigured,fsdp2,8,36,default,default,default,12107.318,676.6,3.917,3.92,5.14,21.924,26.223,,
+default_BUFF8M_CH28,fsdp2,8,36,default,8388608,28,5021.182,1631.5,9.446,9.45,12.39,21.924,26.223,65.85,mcclKernel_ReduceScatter_RING_LL_PreMulSum_float(mcclWorkElem)
+PROTO=Simple_BUFF8M_CH28,fsdp2,8,36,Simple,8388608,28,5024.818,1630.3,9.439,9.44,12.38,21.924,26.223,65.47,mcclKernel_ReduceScatter_RING_LL_PreMulSum_float(mcclWorkElem)
+default_BUFF8M_CH28,hsdp_2x4,8,36,default,8388608,28,6787.103,1207.0,6.988,6.99,9.16,36.603,41.008,72.07,mcclKernel_AllReduce_RING_LL_PreMulSum_float(mcclWorkElem)
+PROTO=Simple_BUFF8M_CH28,hsdp_2x4,8,36,Simple,8388608,28,6782.466,1207.8,6.993,6.99,9.17,36.603,41.008,71.97,mcclKernel_AllReduce_RING_LL_PreMulSum_float(mcclWorkElem)

@@ -1,0 +1,303 @@
+{
+  "runs": [
+    {
+      "tag": "pure_default_unconfigured",
+      "parallel_mode": "fsdp2",
+      "world_size": 8,
+      "num_layers": 36,
+      "total_params": 8190735360,
+      "gemm_params": 7568405504,
+      "batch_size_per_rank": 2,
+      "seq_len": 512,
+      "mccl_proto": "default",
+      "mccl_algo": "default",
+      "mccl_buffsize": "default",
+      "mccl_channels": "default",
+      "steady_steps": 10,
+      "mean_step_ms": 12107.318,
+      "min_step_ms": 12104.964,
+      "max_step_ms": 12109.667,
+      "tokens_per_sec": 676.6,
+      "achieved_tflops_per_gpu": 3.917,
+      "mfu_100tf_pct": 3.92,
+      "mfu_76_26tf_pct": 5.14,
+      "peak_mem_allocated_gb": 21.924,
+      "peak_mem_reserved_gb": 26.223,
+      "step_times_ms": [
+        12109.233,
+        12106.85,
+        12104.964,
+        12107.018,
+        12109.667,
+        12108.49,
+        12106.963,
+        12106.183,
+        12106.859,
+        12106.949
+      ],
+      "mean_loss": 11.93102,
+      "exposed_mccl_pct": null,
+      "top_mccl_kernel": ""
+    },
+    {
+      "tag": "default_BUFF8M_CH28",
+      "parallel_mode": "fsdp2",
+      "world_size": 8,
+      "num_layers": 36,
+      "total_params": 8190735360,
+      "gemm_params": 7568405504,
+      "batch_size_per_rank": 2,
+      "seq_len": 512,
+      "mccl_proto": "default",
+      "mccl_algo": "default",
+      "mccl_buffsize": "8388608",
+      "mccl_channels": "28",
+      "steady_steps": 10,
+      "mean_step_ms": 5021.182,
+      "min_step_ms": 5018.113,
+      "max_step_ms": 5025.553,
+      "tokens_per_sec": 1631.5,
+      "achieved_tflops_per_gpu": 9.446,
+      "mfu_100tf_pct": 9.45,
+      "mfu_76_26tf_pct": 12.39,
+      "peak_mem_allocated_gb": 21.924,
+      "peak_mem_reserved_gb": 26.223,
+      "step_times_ms": [
+        5025.553,
+        5021.879,
+        5022.267,
+        5020.572,
+        5018.784,
+        5020.352,
+        5024.582,
+        5021.537,
+        5018.184,
+        5018.113
+      ],
+      "mean_loss": 11.93102,
+      "exposed_mccl_pct": 65.85,
+      "top_mccl_kernel": "mcclKernel_ReduceScatter_RING_LL_PreMulSum_float(mcclWorkElem)"
+    },
+    {
+      "tag": "PROTO=Simple_BUFF8M_CH28",
+      "parallel_mode": "fsdp2",
+      "world_size": 8,
+      "num_layers": 36,
+      "total_params": 8190735360,
+      "gemm_params": 7568405504,
+      "batch_size_per_rank": 2,
+      "seq_len": 512,
+      "mccl_proto": "Simple",
+      "mccl_algo": "default",
+      "mccl_buffsize": "8388608",
+      "mccl_channels": "28",
+      "steady_steps": 10,
+      "mean_step_ms": 5024.818,
+      "min_step_ms": 5021.591,
+      "max_step_ms": 5026.195,
+      "tokens_per_sec": 1630.3,
+      "achieved_tflops_per_gpu": 9.439,
+      "mfu_100tf_pct": 9.44,
+      "mfu_76_26tf_pct": 12.38,
+      "peak_mem_allocated_gb": 21.924,
+      "peak_mem_reserved_gb": 26.223,
+      "step_times_ms": [
+        5024.126,
+        5025.464,
+        5025.699,
+        5026.178,
+        5025.911,
+        5025.555,
+        5021.591,
+        5024.176,
+        5023.284,
+        5026.195
+      ],
+      "mean_loss": 11.93102,
+      "exposed_mccl_pct": 65.47,
+      "top_mccl_kernel": "mcclKernel_ReduceScatter_RING_LL_PreMulSum_float(mcclWorkElem)"
+    },
+    {
+      "tag": "default_BUFF8M_CH28",
+      "parallel_mode": "hsdp_2x4",
+      "world_size": 8,
+      "num_layers": 36,
+      "total_params": 8190735360,
+      "gemm_params": 7568405504,
+      "batch_size_per_rank": 2,
+      "seq_len": 512,
+      "mccl_proto": "default",
+      "mccl_algo": "default",
+      "mccl_buffsize": "8388608",
+      "mccl_channels": "28",
+      "steady_steps": 10,
+      "mean_step_ms": 6787.103,
+      "min_step_ms": 6782.199,
+      "max_step_ms": 6794.649,
+      "tokens_per_sec": 1207.0,
+      "achieved_tflops_per_gpu": 6.988,
+      "mfu_100tf_pct": 6.99,
+      "mfu_76_26tf_pct": 9.16,
+      "peak_mem_allocated_gb": 36.603,
+      "peak_mem_reserved_gb": 41.008,
+      "step_times_ms": [
+        6794.649,
+        6782.199,
+        6789.436,
+        6786.134,
+        6784.382,
+        6786.788,
+        6789.525,
+        6783.082,
+        6786.976,
+        6787.856
+      ],
+      "mean_loss": 11.931012,
+      "exposed_mccl_pct": 72.07,
+      "top_mccl_kernel": "mcclKernel_AllReduce_RING_LL_PreMulSum_float(mcclWorkElem)"
+    },
+    {
+      "tag": "PROTO=Simple_BUFF8M_CH28",
+      "parallel_mode": "hsdp_2x4",
+      "world_size": 8,
+      "num_layers": 36,
+      "total_params": 8190735360,
+      "gemm_params": 7568405504,
+      "batch_size_per_rank": 2,
+      "seq_len": 512,
+      "mccl_proto": "Simple",
+      "mccl_algo": "default",
+      "mccl_buffsize": "8388608",
+      "mccl_channels": "28",
+      "steady_steps": 10,
+      "mean_step_ms": 6782.466,
+      "min_step_ms": 6777.485,
+      "max_step_ms": 6787.315,
+      "tokens_per_sec": 1207.8,
+      "achieved_tflops_per_gpu": 6.993,
+      "mfu_100tf_pct": 6.99,
+      "mfu_76_26tf_pct": 9.17,
+      "peak_mem_allocated_gb": 36.603,
+      "peak_mem_reserved_gb": 41.008,
+      "step_times_ms": [
+        6782.796,
+        6777.485,
+        6784.846,
+        6782.599,
+        6778.347,
+        6787.315,
+        6780.486,
+        6784.696,
+        6783.962,
+        6782.131
+      ],
+      "mean_loss": 11.931012,
+      "exposed_mccl_pct": 71.97,
+      "top_mccl_kernel": "mcclKernel_AllReduce_RING_LL_PreMulSum_float(mcclWorkElem)"
+    }
+  ],
+  "traces": {
+    "phase1_fsdp2_default_ch28": {
+      "trace_file": "/root/autodl-tmp/s4000_project/03_perfetto_traces/qwen8b_fsdp2.json.gz",
+      "gpu_wall_2steps_ms": 10225.9,
+      "per_step_gpu_wall_ms": 5112.95,
+      "comm_union_2steps_ms": 6734.13,
+      "comp_union_2steps_ms": 1076.94,
+      "exposed_mccl_2steps_ms": 6734.13,
+      "overlap_ms": 0.0,
+      "exposed_mccl_pct_of_wall": 65.85,
+      "comm_pct_of_wall": 65.85,
+      "mccl_kernels": [
+        {
+          "name": "mcclKernel_ReduceScatter_RING_LL_PreMulSum_float(mcclWorkElem)",
+          "count": 74,
+          "total_2steps_ms": 3420.71
+        },
+        {
+          "name": "mcclKernel_AllGather_RING_LL_Sum_int8_t(mcclWorkElem)",
+          "count": 146,
+          "total_2steps_ms": 3313.42
+        }
+      ]
+    },
+    "phase1_hsdp2x4_default_ch28": {
+      "trace_file": "/root/autodl-tmp/s4000_project/03_perfetto_traces/qwen8b_hsdp2x4.json.gz",
+      "gpu_wall_2steps_ms": 13703.13,
+      "per_step_gpu_wall_ms": 6851.56,
+      "comm_union_2steps_ms": 9876.32,
+      "comp_union_2steps_ms": 1413.33,
+      "exposed_mccl_2steps_ms": 9876.32,
+      "overlap_ms": 0.0,
+      "exposed_mccl_pct_of_wall": 72.07,
+      "comm_pct_of_wall": 72.07,
+      "mccl_kernels": [
+        {
+          "name": "mcclKernel_AllReduce_RING_LL_PreMulSum_float(mcclWorkElem)",
+          "count": 74,
+          "total_2steps_ms": 3542.87
+        },
+        {
+          "name": "mcclKernel_AllGather_RING_LL_Sum_int8_t(mcclWorkElem)",
+          "count": 146,
+          "total_2steps_ms": 3172.05
+        },
+        {
+          "name": "mcclKernel_ReduceScatter_RING_LL_PreMulSum_float(mcclWorkElem)",
+          "count": 74,
+          "total_2steps_ms": 3161.41
+        }
+      ]
+    },
+    "phase2_fsdp2_simple_ch28": {
+      "trace_file": "/root/autodl-tmp/s4000_project/phase2_results/traces/qwen8b_fsdp2_simple.json.gz",
+      "gpu_wall_2steps_ms": 10199.14,
+      "per_step_gpu_wall_ms": 5099.57,
+      "comm_union_2steps_ms": 6677.59,
+      "comp_union_2steps_ms": 1079.88,
+      "exposed_mccl_2steps_ms": 6677.59,
+      "overlap_ms": 0.0,
+      "exposed_mccl_pct_of_wall": 65.47,
+      "comm_pct_of_wall": 65.47,
+      "mccl_kernels": [
+        {
+          "name": "mcclKernel_ReduceScatter_RING_LL_PreMulSum_float(mcclWorkElem)",
+          "count": 74,
+          "total_2steps_ms": 3392.26
+        },
+        {
+          "name": "mcclKernel_AllGather_RING_LL_Sum_int8_t(mcclWorkElem)",
+          "count": 146,
+          "total_2steps_ms": 3285.33
+        }
+      ]
+    },
+    "phase2_hsdp2x4_simple_ch28": {
+      "trace_file": "/root/autodl-tmp/s4000_project/phase2_results/traces/qwen8b_hsdp2x4_simple.json.gz",
+      "gpu_wall_2steps_ms": 13644.68,
+      "per_step_gpu_wall_ms": 6822.34,
+      "comm_union_2steps_ms": 9820.64,
+      "comp_union_2steps_ms": 1413.37,
+      "exposed_mccl_2steps_ms": 9820.64,
+      "overlap_ms": 0.0,
+      "exposed_mccl_pct_of_wall": 71.97,
+      "comm_pct_of_wall": 71.97,
+      "mccl_kernels": [
+        {
+          "name": "mcclKernel_AllReduce_RING_LL_PreMulSum_float(mcclWorkElem)",
+          "count": 74,
+          "total_2steps_ms": 3505.79
+        },
+        {
+          "name": "mcclKernel_ReduceScatter_RING_LL_PreMulSum_float(mcclWorkElem)",
+          "count": 74,
+          "total_2steps_ms": 3161.96
+        },
+        {
+          "name": "mcclKernel_AllGather_RING_LL_Sum_int8_t(mcclWorkElem)",
+          "count": 146,
+          "total_2steps_ms": 3152.89
+        }
+      ]
+    }
+  }
+}

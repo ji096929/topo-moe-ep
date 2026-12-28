@@ -40,7 +40,8 @@ models/
 *.ncu-rep
 traces/
 profiles/
-results/
+results/*
+!results/s4000_8gpu/
 *.log
 *.out
 

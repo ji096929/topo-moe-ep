@@ -1,0 +1,8 @@
+mode,use_tbo,routing_mode,step_ms,throughput_tok_s,cross_domain_ratio,cross_switch_mb_dispatch,cross_switch_mb_roundtrip,self_gpu_ratio,rank_max_over_mean,worst_layer_rank_max_over_mean,step_rank_max_over_mean,peak_mem_gb,speedup_vs_baseline,speedup_vs_vllm_default,cross_switch_reduction_pct,max_abs_diff,mean_abs_diff,cosine_similarity,max_abs_diff_vs_sync_mb,cosine_similarity_vs_sync_mb
+baseline,False,none,640.694,12786.1,0.4992,6432.44,12864.89,0.1245,1.5042,1.9635,1.0668,9.403,1.0,1.0,0.0,0.0,0.0,0.9999999,,
+vllm_default_eplb,False,uniform,650.287,12597.5,0.5011,6457.11,12914.23,0.1259,1.1196,1.2246,1.0187,10.989,0.9852,1.0,-0.38,0.0,0.0,0.9999999,,
+topo_eplb_naive_local,False,naive_local,574.762,14252.9,0.2134,2750.23,5500.47,0.2248,1.1489,1.2726,1.0326,10.993,1.1147,1.1314,57.25,0.0,0.0,0.9999999,,
+topo_eplb_static,False,locality_cap,576.54,14208.9,0.2322,2991.51,5983.03,0.2248,1.1347,1.2726,1.0206,10.993,1.1113,1.1279,53.49,0.0,0.0,0.9999999,,
+topo_eplb_craft,False,locality_cap,574.696,14254.5,0.229,2951.23,5902.45,0.2267,1.1324,1.2627,1.0199,10.993,1.1148,1.1315,54.13,0.0,0.0,0.9999999,,
+tbo_only,True,none,950.209,8621.3,0.4992,6432.43,12864.86,0.1245,1.504,1.9617,1.0667,9.331,0.6743,0.6844,0.0,25.484375,0.057419,0.9993604,0.0,1.0
+joint,True,locality_cap,916.114,8942.1,0.229,2950.85,5901.71,0.2267,1.1321,1.2618,1.02,10.944,0.6994,0.7098,54.13,25.359375,0.05857,0.9993425,9.203125,0.9998444

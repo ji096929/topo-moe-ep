@@ -1,0 +1,4 @@
+strategy,migration_ms,total_slots,same_slot_preserved,same_slot_ratio,local_d2d_copies,mccl_transferred_experts,mccl_intra_domain_experts,mccl_cross_domain_experts,mccl_transferred_gb,effective_cluster_bw_gbs,weight_verify_max_abs_diff,analytic_same_slot_preserved,analytic_same_gpu_retained,domb_baseline_ms,domb_stale_ms,domb_rebalanced_ms,saving_vs_stale_ms,saving_vs_baseline_ms,breakeven_steps_vs_stale,breakeven_steps_vs_baseline
+naive_no_slot_reuse,579.74,7680,88,0.0115,0,7592,3539,3358,66.727,123.58,0.0,88,1224,1034.395,986.365,848.186,138.179,186.209,4.2,3.1
+unaligned_local_reuse,533.62,7680,88,0.0115,1136,6456,3394,3062,56.742,114.18,0.0,88,1224,1034.395,986.365,848.186,138.179,186.209,3.9,2.9
+hungarian_slot_reuse,497.89,7680,1826,0.2378,0,5854,2942,2912,51.451,110.96,0.0,1826,1826,1034.395,986.365,848.186,138.179,186.209,3.6,2.7

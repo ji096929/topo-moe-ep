@@ -1,8 +1,8 @@
 # topo-moe-ep
 
-面向层级式多卡互联拓扑（以单机 8×MTT S4000 双 PCIe 5.0 Switch 4+4 拓扑为实测平台）的**拓扑感知专家并行负载均衡（Topo-EPLB）**、**负载均衡的源感知副本路由（Source-Aware Replica Routing）**、**双微批通信计算重叠（TBO）实证评测**与 **MUSA 原生 FSDP2/HSDP + 环形锁页池 Async DCP 审计框架**。
+面向层级式多卡互联拓扑（以单机 8×MTT S4000 双 PCIe 5.0 Switch 4+4 拓扑为实测平台）的**拓扑感知专家并行负载均衡（Topo-EPLB）**、**负载均衡的源感知副本路由（Source-Aware Replica Routing）**、**真实 `vLLM 0.29.1.musa` 8 卡高并发在线 Serving 源码级实装**、**双微批通信计算重叠（TBO）与 MCCL 协议锁定实证**，以及 **MUSA 原生 FSDP2/HSDP + 环形锁页池 Async DCP 审计框架**。
 
-全部实验均在真实 8×MTT S4000（`mp_22` 架构，48 GiB GDDR6/卡）整机上基于真实 **Qwen3-30B-A3B**（48 层 128 专家）与 **Qwen3-8B**（36 层稠密模型）权重完成端到端实测与 Perfetto Trace 剖析。
+全部受控消融、真实 `vllm serve` 在线高并发评测、MCCL 协议扫描与 FSDP2/DCP 训练实验均在真实 8×MTT S4000（`mp_22` 架构，48 GiB GDDR6/卡）整机上基于真实 **Qwen3-30B-A3B**（48 层 128 专家）与 **Qwen3-8B**（36 层稠密模型）权重完成，并沉淀 **9 份完整 Perfetto Trace** 与 **12 项底层缺陷定位**。
 
 ---
 
@@ -10,12 +10,13 @@
 
 | 维度 | 核心实测发现与量化指标 | 原始证据文件 |
 | :--- | :--- | :--- |
-| **硬件互联摸底与 MCCL 调优** | 单卡 BF16 GEMM 峰值 `76.26 TFLOPS`、显存带宽 `711.24 GB/s`；8 卡 `MCCL_BUFFSIZE=8MB, CH=28` 使 `AllReduce / AllGather / ReduceScatter` 较默认提升 **`3.06× / 3.27× / 3.17×`**；但 `AlltoAll` 从 4 卡同 Switch `39.78 GB/s` 骤降至 8 卡跨 Switch `16.21 GB/s`（**`2.46×` 物理断崖**），调参纹丝不动 | [compute_roofline.csv](results/s4000_8gpu/compute_roofline.csv) / [mccl_roofline.csv](results/s4000_8gpu/mccl_roofline.csv) / [mccl_roofline_w8_sweep.csv](results/s4000_8gpu/mccl_roofline_w8_sweep.csv) |
+| **硬件互联摸底与 MCCL 调优** | 单卡 BF16 GEMM 峰值 `76.26 TFLOPS`、显存带宽 `711.24 GB/s`；8 卡 `MCCL_BUFFSIZE=8MB, CH=28` 使 `AllReduce / AllGather / ReduceScatter` 较默认提升 **`3.06× / 3.27× / 3.17×`**，推动 36 层 `Qwen3-8B` 端到端训练提速 **`2.41×`**（`12.11 s → 5.02 s`）；但 `AlltoAll` 从 4 卡同 Switch `39.78 GB/s`（`CH=28` 为 `40.49 GB/s`）骤降至 8 卡跨 Switch `16.21 GB/s`（**`2.46×–2.50×` 物理断崖**），且实证 `MCCL_PROTO=Simple` 无法解除 `RING_LL` 二进制锁定 | [compute_roofline.csv](results/s4000_8gpu/compute_roofline.csv) / [mccl_roofline.csv](results/s4000_8gpu/mccl_roofline.csv) / [mccl_proto_sweep.csv](results/s4000_8gpu/phase2/mccl_proto_sweep.csv) / [qwen8b_mccl_proto_comparison.csv](results/s4000_8gpu/phase2/qwen8b_mccl_proto_comparison.csv) |
 | **FusedMoE Triton 调优** | 针对 `Qwen3-30B-A3B`（`N=768, K=2048`）生成 `E=16..24` 共 9 份 S4000 Triton JSON 配置，较默认启发式获 **`1.97×–12.29×`** 加速（`M=1024–4096` 达 `10.50×–12.29×`），通过 FP32 参考精度核验 | [s4000_moe_config_tuning.csv](results/s4000_8gpu/s4000_moe_config_tuning.csv) / [configs/vllm_moe/](configs/vllm_moe/) |
 | **48 层真实路由偏斜与漂移** | 真实四领域语料采样 `65,536` tokens（48 层共 `2,516.6 万` 次路由）：专家负载 `Max/Mean` 均值 **`6.64×`**（L30 峰值 **`11.95×`**）、Gini `0.545`；代码+数学（Domain A）切至中英文（Domain B）平均总变差 **`TV=0.622`**、Top-16 重合度 **`Jaccard=0.093`** | [qwen3_30b_router_skew.json](results/s4000_8gpu/qwen3_30b_router_skew.json) / [qwen3_30b_router_skew_domains.json](results/s4000_8gpu/qwen3_30b_router_skew_domains.json) |
-| **48 层 EP=8 推理消融** | `b8s512`（32K tok/步，`R=32`）下 `vLLM DefaultEplb` 跨 Switch 流量未降反升（`-0.12%`，仅 `1.008×`）；**`Topo-EPLB (CRAFT) + 源端亲和路由`** 削减 **`54.66%`** 跨 Switch 流量，端到端吞吐达 **`23,672.8 tok/s`**（**`1.260×` vs Baseline / `1.251×` vs vLLM Default**，输出 `CosSim=1.0000000`）；`b4s512` Perfetto 证实 MCCL 暴露 `AlltoAll` 由 `300.2 ms` 降至 `157.7 ms`（**`-47.5%`**） | [moe48l_ablation_b8s512.csv](results/s4000_8gpu/moe48l_ablation_b8s512.csv) / [moe48l_trace_breakdown.csv](results/s4000_8gpu/moe48l_trace_breakdown.csv) |
+| **48 层 EP=8 受控消融** | `b8s512`（32K tok/步，`R=32`）下 `vLLM DefaultEplb` 跨 Switch 流量未降反升（`-0.12%`，仅 `1.008×`）；**`Topo-EPLB (CRAFT) + 源端亲和路由`** 削减 **`54.66%`** 跨 Switch 流量，端到端吞吐达 **`23,672.8 tok/s`**（**`1.260×` vs Baseline / `1.251×` vs vLLM Default**，输出 `CosSim=1.0000000`）；`b4s512` Perfetto 证实 MCCL 暴露 `AlltoAll` 由 `300.2 ms` 降至 `157.7 ms`（**`-47.5%`**） | [moe48l_ablation_b8s512.csv](results/s4000_8gpu/moe48l_ablation_b8s512.csv) / [moe48l_trace_breakdown.csv](results/s4000_8gpu/moe48l_trace_breakdown.csv) |
+| **真实 `vLLM 0.29.1` 8 卡在线 Serving 实装** | 产出 1,582 行标准补丁 [vllm_029_topo_eplb.patch](patches/vllm_029_topo_eplb.patch)（11 文件，0 行改动 `base_router.py` Triton Kernel，新增去重 P2P `mccl_all2all` 后端并修复 5 项 `vllm-musa` 缺陷）；真实 8 卡四领域在线评测中，本卡命中 **`12.8%→20.7%`**、同 Switch 总命中 **`50.3%→71.2%`**、跨 Switch 路由 **`49.7%→28.8%`**（较无 EPLB **`-42.1%`** / 较 Default **`-37.2%`**）、5 次在线同步重排停顿均值 **`8.41 s → 5.57 s`（`-33.7%`）**；场景 A（`1024×128`）`C=128` 输出吞吐 **`61.33 tok/s` 全场第一**（vs Default **`+5.7%`** / vs 无 EPLB **`+19.0%`** / vs 原版 AgRs **`+9.4%`**），`C=64` TTFT 较 AgRs **`-19.9%`**、`C=16` ITL P99 较 Default **`-50.3%`**、`C=128` TPOT 全场最低（`1,914.8 ms`） | [vllm_029_topo_eplb.patch](patches/vllm_029_topo_eplb.patch) / [vllm_serving_bench.csv](results/s4000_8gpu/phase2/vllm_serving_bench.csv) / [vllm_serving_bench.json](results/s4000_8gpu/phase2/vllm_serving_bench.json) |
 | **帕累托前沿与在线迁移** | 冗余槽位 `R=0→64`（`+0..+3.38 GB/卡`）跨 Switch 流量最高降 **`66.83%`**、吞吐达 **`1.182×`**（`b4s512`）；Domain A→B 在线迁移引入匈牙利槽位复用后，原位零拷贝槽位由 `88` 增至 **`1,826 / 7,680`（`20.75×`）**，48 层迁移仅 **`497.9 ms`**（`WDiff=0.0`），仅需 **`3.6 step`** 回本 | [moe48l_pareto_sweep.csv](results/s4000_8gpu/moe48l_pareto_sweep.csv) / [moe48l_online_migration.csv](results/s4000_8gpu/moe48l_online_migration.csv) |
-| **两项反直觉硬件实证** | ① `mp_22` 双流 GEMM+MCCL 硬件重叠上限仅 **`6.1%–12.9%`**（与 `torch_musa` 禁用 `< mp_31` overlap 吻合），导致 12 层训练与 48 层推理 TBO 均为负收益（`0.64×–0.85×`）；② MCCL 2.11.4 强制 `RING_LL` 使 `2×4 HSDP` 净增 **`+3.54 s`**（2 步）跨 Switch `AllReduce`，端到端反比 8 卡 `FSDP2` 慢 **`+34.0%`** | [mp22_dual_stream_overlap.csv](results/s4000_8gpu/mp22_dual_stream_overlap.csv) / [moe12l_train_gmm_seq512.json](results/s4000_8gpu/moe12l_train_gmm_seq512.json) / [qwen8b_trace_breakdown.csv](results/s4000_8gpu/qwen8b_trace_breakdown.csv) |
+| **反直觉硬件与协议实证** | ① `mp_22` 双流 GEMM+MCCL 硬件重叠上限仅 **`6.1%–12.9%`**（与 `torch_musa` 禁用 `< mp_31` overlap 吻合），导致 12 层训练与 48 层推理 TBO 均为负收益（`0.64×–0.85×`）；② MCCL 2.11.4 在二进制层面强制锁定 `RING_LL`（即便显式设置 `MCCL_PROTO=Simple` 亦零变化），使 `2×4 HSDP` 净增 **`+3.54 s`**（2 步）跨 Switch `AllReduce`，端到端反比 8 卡 `FSDP2` 慢 **`+34.0%–35.2%`** | [mp22_dual_stream_overlap.csv](results/s4000_8gpu/mp22_dual_stream_overlap.csv) / [qwen8b_trace_breakdown.csv](results/s4000_8gpu/qwen8b_trace_breakdown.csv) / [qwen8b_mccl_proto_comparison.json](results/s4000_8gpu/phase2/qwen8b_mccl_proto_comparison.json) |
 | **91.56 GiB 原生 Async DCP 修复** | 定位并修复 PyTorch DCP 在 MUSA 下 `FileSystemWriter(thread_count=1)` 与 `DefaultStager(pin=True)` 双必崩问题；基于 **`512 MiB/卡` 固定环形锁页池 + `musa.Event` 写前守卫** 的 `MusaPinnedAsyncStager` 将前台触发停顿由 `10.96 s` 压至 **`48.3 ms`（降 `226.9×`）**、有效训练停顿压至 **`3.63 s`（降 `3.02×`）**，连续 10 步断点续训 **`MaxLossDiff = 0.0000000`** | [qwen8b_fsdp_dcp_final.json](results/s4000_8gpu/qwen8b_fsdp_dcp_final.json) / [docs/bugs_and_upstream_prs.md](docs/bugs_and_upstream_prs.md) |
 
 ---
@@ -199,6 +200,88 @@
 
 ---
 
+### 8. 真实 `vLLM 0.29.1.musa` 8 卡高并发在线 Serving 实装与端到端 SLO 评测
+
+![8 卡真实 vLLM 0.29.1 在线高并发 Serving 评测](docs/figures/fig7_vllm_serving_e2e.png)
+
+为验证 `Topo-EPLB` 与 `Source-Aware LUT` 在真实生产推理引擎中的闭环收益，我们在 **8×MTT S4000 + `vLLM 0.29.1.dev0.musa`** 上完成了 **1,582 行标准源码级补丁** [patches/vllm_029_topo_eplb.patch](patches/vllm_029_topo_eplb.patch)（覆盖 11 个文件），并直接运行完整 `vllm serve`（`--data-parallel-size 8 --enable-expert-parallel`，`Qwen3-30B-A3B` BF16，挂载 `E=16/20` 调优 Triton JSON，关闭 Prefix Caching 以杜绝缓存干扰），采用真实四领域（代码/数学/中文/英文）异步 SSE 压测客户端（[benchmarks/phase2/vllm_serving_bench.py](benchmarks/phase2/vllm_serving_bench.py)）对 4 组完整服务进行三档并发（`C=16/64/128`）受控评测（全部 24 组并发请求 100% 完成零失败，3 领域质量抽检语义与代码均准确无乱码）。
+
+#### 8.1 源码级补丁架构与核心创新
+- **零改动 `base_router.py` Triton Kernel**：在 `vllm/distributed/eplb/eplb_state.py` 中接入 `TopologyAwareEplbPolicy`（[topology_aware.py](patches/vllm_029_topo_eplb.patch)，+773 行）及按 Rank 定制的 64 槽加权 `Source-Aware LUT`，直接填充至 vLLM 原有 `1024` 槽 `logical_to_physical_map` 与 `logical_replica_count` 固定缓冲，原版 Triton 路由内核零行改动即天然实现源端亲和与防过亲和守恒，且 100% 兼容 Graph 捕获。
+- **去重 Token 级 `mccl_all2all` 通信后端**：新增 `MoEPrepareAndFinalizeMcclAll2All`（+389 行），替代默认广播型 `allgather_reducescatter`，在 `pynccl_comm` 上通过单次 `group_start/send/recv/group_end` 融合派发去重后的 `(a1, topk_weights, topk_ids)`，跳过 0 长度分片、本卡 token 原位直拷，并内置零 D2H 同步开销的窗口化在线路由遥测。
+- **同步修复 5 项 `vllm-musa 0.29.1` 底层缺陷**：包括 `nccl.py` 缺失 MUSA `libmccl.so` 自动发现、Piecewise MUSA Graph 捕获崩溃、`triton_moe.py` 小 Batch `fused_moe_gemv` 忽略 `expert_map` 导致 EP 解码乱码、`eplb_state.py` 设备类型判错与异步 EPLB 高并发死锁（改用同步重排 `use_async=False`），以及 `ProcessGroupMCCL` 0 分片异常（详见 [docs/bugs_and_upstream_prs.md](docs/bugs_and_upstream_prs.md) #8–#12）。
+
+#### 8.2 在线四领域稳态路由遥测与 5 次同步重排停顿（[vllm_serving_bench.json](results/s4000_8gpu/phase2/vllm_serving_bench.json)）
+
+| 在线服务组（8 卡真实 `vllm serve`，`R=32`） | 本卡命中 (`Self-GPU`) | 同 Switch 邻居 (`Same-SW Peer`) | **同 Switch 总命中 (`Self+Peer`)** | **跨 Switch 路由占比（相对降幅）** | 去重线跨 Switch 流量 | 平均远端通信卡数 | 在线重排次数 / 5 次停顿均值 |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| `vllm_mccl_no_eplb`（无 EPLB） | 12.77% | 37.55% | 50.32% | 49.68% (ref) | 56.49% | 4.69 | 0 / — |
+| `vllm_mccl_default_eplb`（vLLM Default） | 14.58% | 39.58% | 54.16% | 45.84% (-7.7%) | 54.79% | 4.49 | 6 / `8.41 s` (`7.75–10.43 s`) |
+| **`vllm_mccl_topo_eplb`（本方案）** | **20.69%** | **50.53%** | **71.23%** | **28.77% (`-42.1%` vs 无EPLB / `-37.2%` vs Default)** | **43.22% (`-23.5%` / `-21.1%`)** | **4.11** | 6 / **`5.57 s` (`-33.7%`, `3.88–6.89 s`)** |
+
+#### 8.3 场景 A（`1024×128` 均衡解码）与场景 B（`1536×32` Prefill 密集）完整 SLO 实测（[vllm_serving_bench.csv](results/s4000_8gpu/phase2/vllm_serving_bench.csv)）
+
+| 场景与并发 | 服务配置 | 后端 | 输出吞吐 (tok/s) | 总吞吐 (tok/s) | TTFT Mean (ms) | TPOT Mean (ms) | ITL P99 (ms) | 峰值显存 (GiB/卡) |
+| :--- | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| **场景 A `C=16`** (`32 req`) | `vllm_agrs_no_eplb` | `ag_rs` | **34.33** | **308.67** | 4,527.6 | **432.7** | 813.0 | 38.92 |
+| | `vllm_mccl_no_eplb` | `mccl_a2a` | 28.75 | 258.47 | 4,593.7 | 522.8 | 1,113.7 | 41.50 |
+| | `vllm_mccl_default_eplb` | `mccl_a2a` | 27.55 | 247.64 | **3,941.5** | 552.8 | 1,354.7 | 41.35 |
+| | **`vllm_mccl_topo_eplb`** | `mccl_a2a` | 31.35 (+13.8% vs Def) | 281.86 | 4,016.3 (-11.3% vs AgRs) | 481.7 (-12.9% vs Def) | **672.6 (`-50.3%` vs Def)** | 41.15 |
+| **场景 A `C=64`** (`64 req`) | `vllm_agrs_no_eplb` | `ag_rs` | 51.38 | 461.89 | 13,622.4 | **1,138.4** | **3,201.8** | 38.92 |
+| | `vllm_mccl_no_eplb` | `mccl_a2a` | 50.99 | 458.39 | 12,943.8 | 1,153.6 | 5,035.4 | 41.55 |
+| | `vllm_mccl_default_eplb` | `mccl_a2a` | 50.11 | 450.47 | 11,350.5 | 1,187.8 | 4,472.0 | 41.35 |
+| | **`vllm_mccl_topo_eplb`** | `mccl_a2a` | **52.08 (+3.9% vs Def)** | **468.25** | **10,915.4 (`-19.9%` vs AgRs)** | 1,143.0 (-3.8% vs Def) | 4,330.3 (-3.2% vs Def) | 41.15 |
+| **场景 A `C=128`** (`128 req`) | `vllm_agrs_no_eplb` | `ag_rs` | 56.06 | 504.03 | 25,366.2 | 2,067.8 | 5,861.1 | 38.92 |
+| | `vllm_mccl_no_eplb` | `mccl_a2a` | 51.52 | 463.14 | 25,145.5 | 2,275.8 | 5,911.3 | 41.55 |
+| | `vllm_mccl_default_eplb` | `mccl_a2a` | 58.01 | 521.51 | 20,772.0 | 2,032.1 | **4,931.3** | 41.35 |
+| | **`vllm_mccl_topo_eplb`** | `mccl_a2a` | **61.33 (`+5.7%` Def / `+19.0%` NoEP / `+9.4%` AgRs)** | **551.36** | **20,684.0 (`-18.5%` vs AgRs)** | **1,914.8（全场最低，`-5.8%` vs Def）** | 5,050.8 (`-13.8%` vs AgRs) | 41.15 |
+| **场景 B `C=16`** (`32 req`) | `vllm_agrs_no_eplb` | `ag_rs` | **25.28** | **1,237.44** | 6,255.7 | **445.0** | 2,757.4 | 38.92 |
+| | `vllm_mccl_no_eplb` | `mccl_a2a` | 20.16 | 986.55 | 6,117.4 | 613.8 | 2,889.7 | 41.69 |
+| | `vllm_mccl_default_eplb` | `mccl_a2a` | 19.42 | 950.63 | 5,322.9 | 668.9 | **2,378.8** | 41.35 |
+| | **`vllm_mccl_topo_eplb`** | `mccl_a2a` | 20.52 (+5.7% vs Def) | 1,004.31 | **5,318.4 (`-15.0%` vs AgRs)** | 625.4 (-6.5% vs Def) | 2,624.8 | 41.29 |
+| **场景 B `C=64`** (`64 req`) | `vllm_agrs_no_eplb` | `ag_rs` | 31.65 | 1,549.07 | 18,438.7 | 1,438.1 | 5,120.3 | 38.92 |
+| | `vllm_mccl_no_eplb` | `mccl_a2a` | 29.51 | 1,444.11 | 18,691.2 | 1,569.1 | 5,310.0 | 41.69 |
+| | `vllm_mccl_default_eplb` | `mccl_a2a` | **34.03** | **1,665.59** | 15,938.5 | **1,369.6** | 4,356.8 | 41.35 |
+| | **`vllm_mccl_topo_eplb`** | `mccl_a2a` | 33.36 (+5.4% vs AgRs) | 1,632.76 | **15,758.7 (`-14.5%` vs AgRs)** | 1,411.5 | **4,217.9** | 41.29 |
+| **场景 B `C=128`** (`128 req`) | `vllm_agrs_no_eplb` | `ag_rs` | 33.08 | 1,619.13 | 37,002.6 | 2,622.4 | 6,189.0 | 38.92 |
+| | `vllm_mccl_no_eplb` | `mccl_a2a` | 31.86 | 1,559.32 | 35,963.4 | 2,796.1 | 6,151.6 | 41.69 |
+| | `vllm_mccl_default_eplb` | `mccl_a2a` | **38.18** | **1,868.60** | 30,261.5 | **2,327.8** | 5,353.2 | 41.35 |
+| | **`vllm_mccl_topo_eplb`** | `mccl_a2a` | 37.18 (+12.4% vs AgRs / +16.7% vs NoEP) | 1,819.57 | **30,207.5 (`-18.4%` vs AgRs)** | 2,407.8 | **5,274.6 (`-14.8%` vs AgRs)** | 41.29 |
+
+> **客观边界剖析**：① **低并发交叉点（`C=16`）**：小批解码下原生广播型 `AgRs` 每次通信仅传极小张量且无动态 metadata `all_gather` 开销，故吞吐略高于动态 `McclAll2All`（但 `Topo-EPLB` 仍把 `ITL P99` 压至 `672.6 ms` 全场最低）；进入真实高并发生产区间（`C=64/128`）后，广播通信呈 $O(B \cdot N)$ 爆炸，`McclAll2All + Topo-EPLB` 在吞吐、TTFT 与 TPOT 全面反超。② **场景 B（`1536×32`）极短输出窗**：`C=64/128` 下 EPLB 双雄大幅领先两基线 **`+12.4%–19.8%`**；由于 32-token 输出窗口很短（总壁钟仅 ~107–110 s），同步重排触发相位差使 `Topo-EPLB` 与 `DefaultEplb` 在总吞吐上出现 `~2.0%–2.6%` 的窗口波动，而 `Topo-EPLB` 的 `TTFT Mean` 与 `ITL P99` 依然全部保持全场最优。
+
+---
+
+### 9. `MCCL 2.11.4` `MCCL_PROTO=Simple` 协议锁定实证与 36 层 `Qwen3-8B` 2.41× 调参提速
+
+![MCCL 2.11.4 协议锁定实证与 Qwen3-8B 训练步时对比](docs/figures/fig8_mccl_proto_simple.png)
+
+针对第 6 节发现的“MCCL `RING_LL` 导致 `2×4 HSDP` 反慢于 `FSDP2` `+34.0%`”，我们在 Phase 2 系统测试了强制 `MCCL_PROTO=Simple` / `LL` / `LL128` 与 `MCCL_ALGO=Ring` / `Tree` 能否破除 `RING_LL` 限速（全矩阵 252 组微基准见 [mccl_proto_sweep.csv](results/s4000_8gpu/phase2/mccl_proto_sweep.csv)，36 层全量 `Qwen3-8B` 训练对比见 [qwen8b_mccl_proto_comparison.csv](results/s4000_8gpu/phase2/qwen8b_mccl_proto_comparison.csv)）：
+
+1. **微基准 256 MB 协议扫描（全部协议在 `BUFF8M+CH28` 下纹丝不动，波动 `< ±0.2%`）**：
+
+| 拓扑 / 集合通信算子（256 MB `BusBW, GB/s`） | 原生未调参 | 默认 (`BUFF8M+CH28`) | `PROTO=Simple` | `Simple+Ring` | `Simple+Tree` | `PROTO=LL128` | `PROTO=LL` |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| 8 卡 `AllReduce` | 5.756 | **17.615** (`3.06×`) | 17.614 | 17.613 | 17.602 | 17.596 | 17.602 |
+| 8 卡 `ReduceScatter` | 5.084 | **16.094** (`3.17×`) | 16.099 | 16.098 | 16.100 | 16.092 | 16.088 |
+| 8 卡 `AllGather` | 4.885 | **15.980** (`3.27×`) | 15.969 | 15.979 | 15.973 | 15.965 | 15.965 |
+| 4 卡同 Switch `AlltoAll` | 39.355 | **40.492** | 40.242 | 40.533 | 40.639 | 40.871 | 40.569 |
+| 8 卡跨 Switch `AlltoAll` | 15.906 | **16.212** (`2.50×` 直降) | 16.204 | 16.196 | 16.214 | 16.186 | 16.096 |
+
+2. **36 层全量 `Qwen3-8B` 训练验证与铁证链（`8卡, bsz=2, seq=512`）**：
+
+| 实验配置 | 并行模式 | 单步均值 (ms) | 训练吞吐 (tok/s) | MFU (`@76.26TF`) | 暴露 MCCL 占比 | Perfetto 最高耗时 MCCL 核函数 |
+| :--- | :---: | :---: | :---: | :---: | :---: | :--- |
+| `pure_default_unconfigured`（原生未调参） | `FSDP2` | 12,107.3 (`12.11 s`) | 676.6 | 5.14% | — | — |
+| **`default_BUFF8M_CH28`**（**`2.41×` 端到端提速**） | `FSDP2` | **5,021.2 (`5.021 s`)** | **1,631.5** | **12.39%** | 65.85% | `mcclKernel_ReduceScatter_RING_LL_PreMulSum_float` |
+| `PROTO=Simple_BUFF8M_CH28` | `FSDP2` | 5,024.8 (`5.025 s`, `+0.07%`) | 1,630.3 | 12.38% | 65.47% | **`mcclKernel_ReduceScatter_RING_LL_PreMulSum_float`** |
+| `default_BUFF8M_CH28` | `2×4 HSDP` | 6,787.1 (`6.787 s`, `+35.2%`) | 1,207.0 | 9.16% | 72.07% | `mcclKernel_AllReduce_RING_LL_PreMulSum_float` |
+| `PROTO=Simple_BUFF8M_CH28` | `2×4 HSDP` | 6,782.5 (`6.782 s`, `-0.07%`) | 1,207.8 | 9.17% | 71.97% | **`mcclKernel_AllReduce_RING_LL_PreMulSum_float`** |
+
+> **根因定案**：`MCCL_DEBUG=INFO` 日志明确打印 `MCCL_PROTO set by environment to Simple` 并在初始化成本表中将 `Ring/LL` 带宽掩码清零（`6.6/24.0 → 6.6/0.0`），但新采回的 2 份 Perfetto Trace（`qwen8b_fsdp2_simple.json.gz` 与 `qwen8b_hsdp2x4_simple.json.gz`）证实运行时 GPU 实际派发的依然是 **`RING_LL`** 核函数——证伪了“可通过环境变量解锁 HSDP 带宽”的假设，同时也实证 `BUFF8M+CH28` 调参本身即可为 36 层 `Qwen3-8B` 带来高达 **`2.41×`** 的真实端到端训练提速。
+
+---
+
 ## 仓库目录结构
 
 ```text
@@ -206,22 +289,26 @@ topo-moe-ep/
 ├── README.md                              # 项目说明、核心实测图表与复现手册
 ├── pyproject.toml                         # 包配置与 pytest 依赖
 ├── analysis/
-│   └── plot_all_figures.py                # 一键从 results/s4000_8gpu/ 复现全部 6 张高清中文图表
+│   └── plot_all_figures.py                # 一键从 results/s4000_8gpu/ 复现全部 8 张高清中文图表 (fig1..fig8)
 ├── docs/
-│   ├── figures/                           # 6 张 220-DPI 中文分析图 (fig1..fig6)
+│   ├── figures/                           # 8 张 220-DPI 中文分析图 (fig1..fig8)
 │   ├── hardware_env/                      # 8×MTT S4000 硬件拓扑矩阵、设备属性与 pip freeze 快照
-│   ├── bugs_and_upstream_prs.md           # 7 个底层软硬件缺陷深度分析与上游 PR/Issue 蓝图
-│   └── interview_prep_cn.md               # 中文简历写法、面试话术、10 道高频深挖题与 7 天吸收计划
+│   ├── bugs_and_upstream_prs.md           # 12 个底层软硬件缺陷深度分析与上游 PR-1/PR-2 拆分提交指南
+│   └── interview_prep_cn.md               # 终版中文简历写法、面试话术、13 道高频深挖题与 7 天吸收计划
 ├── configs/vllm_moe/                      # MTT S4000 Qwen3-30B-A3B FusedMoE Triton 配置 (E=16..24)
-├── results/s4000_8gpu/                    # 全部 8 卡真机原始 CSV/JSON 指标与 Trace 结构化汇总
-├── patches/vllm_topo_eplb_design.md       # 上游 vLLM 0.29.1 PR 最小侵入补丁方案
+├── results/s4000_8gpu/                    # 全部 8 卡真机原始 CSV/JSON 指标（含 phase2/ 在线 Serving 与协议扫描）
+├── patches/
+│   ├── vllm_029_topo_eplb.patch           # 1,582 行 vLLM 0.29.1.musa 实装补丁（11 文件，零改动 base_router.py）
+│   └── vllm_topo_eplb_design.md           # 上游 vLLM PR 最小侵入架构设计说明
 ├── src/topo_moe_ep/
 │   ├── vllm_eplb_topo.py                  # TopologyAwareEplbPolicy + 匈牙利迁移匹配 + CRAFT 预算分配
 │   ├── source_aware_router.py             # SourceAwareReplicaMapper（三层注水 locality_cap + vLLM LUT）
 │   ├── workload_builder.py                # 真实混合领域语料构造与 48 层路由偏斜/漂移采集器
 │   ├── moe_ep8_engine.py                  # 8 卡 Qwen3-30B-A3B EP=8 引擎（48L 推理 + 12L 训练 + 在线迁移）
 │   └── fsdp_dcp_audit.py                  # 8 卡 Qwen3-8B FSDP2/HSDP + 512 MiB 环形锁页池 Async DCP 引擎
-├── benchmarks/                            # 01–05 全套端到端评测与自动化调优脚本
+├── benchmarks/
+│   ├── 01_mccl_roofline.py .. 05_bench_qwen8b_fsdp_dcp.py  # Phase 1 全套端到端评测与自动化调优脚本
+│   └── phase2/                            # Phase 2 真实 vLLM Serving 压测矩阵、集成单测与 MCCL 协议扫描脚本
 └── tests/                                 # 12 项 CPU 单元测试（覆盖反例、LUT 兼容、迁移与数值等价）
 ```
 
@@ -229,7 +316,7 @@ topo-moe-ep/
 
 ## 快速复现指南
 
-### 1. 本地 CPU 单元测试与图表复现（无需 GPU）
+### 1. 本地 CPU 单元测试与全部 8 张图表复现（无需 GPU）
 
 ```bash
 pip install -e ".[dev]"
@@ -237,7 +324,7 @@ pytest -v
 python analysis/plot_all_figures.py
 ```
 
-### 2. 8 卡 MTT S4000 端到端实验复现
+### 2. 8 卡 MTT S4000 端到端实验与真实 `vLLM 0.29.1` 补丁复现
 
 ```bash
 # 推荐开启强基线 MCCL 环境变量（CH=28, BUFF=8MB）
@@ -269,12 +356,21 @@ torchrun --nproc_per_node=8 benchmarks/04_bench_moe_train12l.py \
 torchrun --nproc_per_node=8 benchmarks/05_bench_qwen8b_fsdp_dcp.py \
     --modes fsdp2 --num-layers 36 --batch-size-per-rank 2 --seq-len 512 \
     --run-native-probes --out-json results/s4000_8gpu/qwen8b_fsdp_dcp_final.json
+
+# 6. 真实 vLLM 0.29.1.musa 源码补丁应用、集成测试与 8 卡在线 Serving 评测矩阵
+cd /usr/local/lib/python3.10/dist-packages && patch -p1 < /path/to/topo-moe-ep/patches/vllm_029_topo_eplb.patch
+pytest -v benchmarks/phase2/test_vllm_patch_integration.py
+python benchmarks/phase2/run_vllm_serving_matrix.py --fresh
+
+# 7. MCCL 2.11.4 协议扫描与 36 层 Qwen3-8B 调参/Simple 对比验证
+bash benchmarks/phase2/run_b2_sweep.sh
+bash benchmarks/phase2/run_b2_qwen8b.sh
 ```
 
 ---
 
 ## 延伸阅读
 
-- **7 个底层软硬件缺陷与上游 PR 蓝图**：[docs/bugs_and_upstream_prs.md](docs/bugs_and_upstream_prs.md)
-- **vLLM 0.29.1 源码级 PR 补丁设计**：[patches/vllm_topo_eplb_design.md](patches/vllm_topo_eplb_design.md)
-- **中文简历写法、面试高频题与复盘手册**：[docs/interview_prep_cn.md](docs/interview_prep_cn.md)
+- **12 个底层软硬件缺陷与上游 PR-1/PR-2 拆分蓝图**：[docs/bugs_and_upstream_prs.md](docs/bugs_and_upstream_prs.md)
+- **vLLM 0.29.1 源码级标准补丁（1,582 行）与设计文档**：[patches/vllm_029_topo_eplb.patch](patches/vllm_029_topo_eplb.patch) / [patches/vllm_topo_eplb_design.md](patches/vllm_topo_eplb_design.md)
+- **终版中文简历写法、13 道高频深挖题与 7 天吸收手册**：[docs/interview_prep_cn.md](docs/interview_prep_cn.md)

@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""Generate all 6 publication-quality Chinese analysis figures for topo-moe-ep.
+"""Generate all 8 publication-quality Chinese analysis figures for topo-moe-ep.
 
-Every plotted data point is programmatically loaded from ``results/s4000_8gpu/``.
-Outputs 220-DPI PNGs to ``docs/figures/``.
+Every plotted data point is programmatically loaded from ``results/s4000_8gpu/``
+and ``results/s4000_8gpu/phase2/``. Outputs 220-DPI PNGs to ``docs/figures/``.
 """
 
 from __future__ import annotations
 
+import argparse
 import json
 from pathlib import Path
 
@@ -18,6 +19,7 @@ import pandas as pd
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 RESULTS_DIR = REPO_ROOT / "results" / "s4000_8gpu"
+PHASE2_DIR = RESULTS_DIR / "phase2"
 FIG_DIR = REPO_ROOT / "docs" / "figures"
 
 # Clean academic palette
@@ -816,16 +818,573 @@ def plot_fig6_qwen8b_async_dcp() -> None:
     plt.close(fig)
 
 
+# ---------------------------------------------------------------------------
+# Figure 7: Real 8-GPU vLLM 0.29.1.musa Online Serving Benchmark & Telemetry
+# ---------------------------------------------------------------------------
+def plot_fig7_vllm_serving_e2e() -> None:
+    df = pd.read_csv(PHASE2_DIR / "vllm_serving_bench.csv")
+    jb = json.loads((PHASE2_DIR / "vllm_serving_bench.json").read_text(encoding="utf-8"))
+    tel = jb["server_telemetry"]
+
+    fig = plt.figure(figsize=(15.8, 10.8))
+    gs = gridspec.GridSpec(2, 2, figure=fig, hspace=0.32, wspace=0.23, left=0.055, right=0.96, top=0.915, bottom=0.065)
+    fig.suptitle(
+        "8×MTT S4000 真实 vLLM 0.29.1.musa（Qwen3-30B-A3B, EP=8）在线高并发 Serving 端到端评测",
+        fontsize=13.5,
+        fontweight="bold",
+        y=0.972,
+    )
+
+    cfg_order = [
+        ("vllm_agrs_no_eplb", "原版 AgRs (无 EPLB)", C_GRAY),
+        ("vllm_mccl_no_eplb", "MCCL A2A (无 EPLB)", C_SLATE),
+        ("vllm_mccl_default_eplb", "MCCL + DefaultEplb", C_ORANGE),
+        ("vllm_mccl_topo_eplb", "MCCL + Topo-EPLB (本方案)", C_NAVY),
+    ]
+    concs = [16, 64, 128]
+
+    # ---- Panel (a): Live Routing Telemetry + Online Rebalance Pause ----
+    ax_a = fig.add_subplot(gs[0, 0])
+    t_no = tel["vllm_mccl_no_eplb"]
+    t_def = tel["vllm_mccl_default_eplb"]
+    t_topo = tel["vllm_mccl_topo_eplb"]
+
+    metric_labels = ["本卡命中\n(Self-GPU)", "同 Switch 总命中\n(Self+Peer)", "跨 Switch 路由\n(越低越好)", "去重线跨 Switch\n(越低越好)"]
+    v_no = [
+        t_no["steady_assign_self_gpu_pct"],
+        t_no["steady_assign_self_gpu_pct"] + t_no["steady_assign_same_sw_pct"],
+        t_no["steady_assign_cross_sw_pct"],
+        t_no["steady_wire_cross_sw_pct"],
+    ]
+    v_def = [
+        t_def["steady_assign_self_gpu_pct"],
+        t_def["steady_assign_self_gpu_pct"] + t_def["steady_assign_same_sw_pct"],
+        t_def["steady_assign_cross_sw_pct"],
+        t_def["steady_wire_cross_sw_pct"],
+    ]
+    v_topo = [
+        t_topo["steady_assign_self_gpu_pct"],
+        t_topo["steady_assign_self_gpu_pct"] + t_topo["steady_assign_same_sw_pct"],
+        t_topo["steady_assign_cross_sw_pct"],
+        t_topo["steady_wire_cross_sw_pct"],
+    ]
+
+    x_m = np.arange(len(metric_labels))
+    w = 0.25
+    b1 = ax_a.bar(x_m - w, v_no, w, label="MCCL A2A (无 EPLB)", color=C_SLATE, edgecolor="white", linewidth=0.6)
+    b2 = ax_a.bar(x_m, v_def, w, label="MCCL + DefaultEplb", color=C_ORANGE, edgecolor="white", linewidth=0.6)
+    b3 = ax_a.bar(x_m + w, v_topo, w, label="MCCL + Topo-EPLB (本方案)", color=C_NAVY, edgecolor="#0F172A", linewidth=0.8)
+
+    for bars, col in [(b1, "#475569"), (b2, "#B45309"), (b3, C_NAVY)]:
+        for bar in bars:
+            h = bar.get_height()
+            ax_a.text(
+                bar.get_x() + bar.get_width() / 2.0,
+                h + 1.0,
+                f"{h:.1f}%",
+                ha="center",
+                va="bottom",
+                fontsize=7.3,
+                fontweight="bold" if col == C_NAVY else "normal",
+                color=col,
+            )
+
+    # Subtle separator + 5th slot on right y-axis for online rebalance pause duration
+    ax_a.axvline(3.58, color="#94A3B8", linestyle=":", linewidth=1.1)
+    ax_a2 = ax_a.twinx()
+    pause_def = t_def["rearrange_duration_mean_s"]
+    pause_topo = t_topo["rearrange_duration_mean_s"]
+    pause_red = (1.0 - pause_topo / pause_def) * 100.0
+    p_x = 4.15
+    bp1 = ax_a2.bar(p_x - 0.16, pause_def, 0.28, color=C_ORANGE, alpha=0.88, edgecolor="white", hatch="//")
+    bp2 = ax_a2.bar(p_x + 0.16, pause_topo, 0.28, color=C_TEAL, alpha=0.95, edgecolor="#0F766E", linewidth=0.9, hatch="//")
+    ax_a2.text(p_x - 0.16, pause_def + 0.18, f"{pause_def:.2f}s", ha="center", va="bottom", fontsize=7.6, color="#B45309", fontweight="bold")
+    ax_a2.text(p_x + 0.16, pause_topo + 0.18, f"{pause_topo:.2f}s", ha="center", va="bottom", fontsize=7.8, color="#0F766E", fontweight="bold")
+    ax_a2.annotate(
+        f"停顿 -{pause_red:.1f}%\n(匈牙利复用)",
+        xy=(p_x + 0.16, pause_topo + 0.9),
+        xytext=(p_x + 0.02, 10.05),
+        ha="center",
+        va="center",
+        fontsize=7.5,
+        fontweight="bold",
+        color="#0F766E",
+        bbox=dict(boxstyle="round,pad=0.22", facecolor="#F0FDF4", edgecolor=C_TEAL, lw=0.85),
+        arrowprops=dict(arrowstyle="->", color=C_TEAL, lw=1.0),
+    )
+
+    cross_red_no = (1.0 - v_topo[2] / v_no[2]) * 100.0
+    cross_red_def = (1.0 - v_topo[2] / v_def[2]) * 100.0
+    ax_a.annotate(
+        f"跨 Switch 路由:\nvs 无EPLB -{cross_red_no:.1f}%\nvs Default -{cross_red_def:.1f}%",
+        xy=(2 + w, v_topo[2] + 5.5),
+        xytext=(2.35, 72.5),
+        ha="center",
+        va="center",
+        fontsize=7.5,
+        fontweight="bold",
+        color=C_NAVY,
+        bbox=dict(boxstyle="round,pad=0.25", facecolor="#EFF6FF", edgecolor=C_BLUE, lw=0.85),
+        arrowprops=dict(arrowstyle="->", color=C_BLUE, lw=1.0),
+    )
+
+    ax_a.set_xticks([0, 1, 2, 3, p_x])
+    ax_a.set_xticklabels(metric_labels + ["5次重排均值\n(右轴, 秒)"], fontsize=8.3)
+    ax_a.set_ylabel("路由 / 流量占比 (%)")
+    ax_a2.set_ylabel("单次同步重排停顿 (s)", color="#0F766E")
+    ax_a2.tick_params(axis="y", colors="#0F766E")
+    ax_a.set_ylim(0, 88)
+    ax_a2.set_ylim(0, 11.6)
+    ax_a2.grid(False)
+    ax_a2.spines["top"].set_visible(False)
+    ax_a.set_xlim(-0.55, 4.72)
+    ax_a.set_title("(a) 在线四领域路由遥测与 5 次同步重排停顿均值")
+    ax_a.legend(loc="upper left", fontsize=7.6, frameon=True)
+    style_axes(ax_a)
+
+    # ---- Panel (b): Scenario A (1024x128) Output Throughput ----
+    ax_b = fig.add_subplot(gs[0, 1])
+    sub_a = df[df["profile"] == "decode_balanced_1024x128"]
+    x_c = np.arange(len(concs))
+    bw = 0.19
+    offsets = [-1.5 * bw, -0.5 * bw, 0.5 * bw, 1.5 * bw]
+
+    for (tag, label, color), off in zip(cfg_order, offsets):
+        vals = [sub_a[(sub_a["config_tag"] == tag) & (sub_a["concurrency"] == c)]["output_throughput_tps"].iloc[0] for c in concs]
+        edge = "#0F172A" if tag == "vllm_mccl_topo_eplb" else "white"
+        lw = 1.0 if tag == "vllm_mccl_topo_eplb" else 0.6
+        bars = ax_b.bar(x_c + off, vals, bw, label=label, color=color, edgecolor=edge, linewidth=lw)
+        for bar, val in zip(bars, vals):
+            ax_b.text(
+                bar.get_x() + bar.get_width() / 2.0,
+                val + 0.85,
+                f"{val:.1f}",
+                ha="center",
+                va="bottom",
+                fontsize=7.6,
+                fontweight="bold" if tag == "vllm_mccl_topo_eplb" else "normal",
+                color=C_NAVY if tag == "vllm_mccl_topo_eplb" else "#334155",
+            )
+
+    c128 = sub_a[sub_a["concurrency"] == 128].set_index("config_tag")["output_throughput_tps"]
+    g_def = (c128["vllm_mccl_topo_eplb"] / c128["vllm_mccl_default_eplb"] - 1.0) * 100.0
+    g_no = (c128["vllm_mccl_topo_eplb"] / c128["vllm_mccl_no_eplb"] - 1.0) * 100.0
+    g_agrs = (c128["vllm_mccl_topo_eplb"] / c128["vllm_agrs_no_eplb"] - 1.0) * 100.0
+
+    ax_b.annotate(
+        f"C=128 全场第一 ({c128['vllm_mccl_topo_eplb']:.1f} tok/s)\n"
+        f"vs Default +{g_def:.1f}% | vs 无EPLB +{g_no:.1f}%\n"
+        f"vs 原版 AgRs +{g_agrs:.1f}%",
+        xy=(2 + 1.5 * bw, c128["vllm_mccl_topo_eplb"] + 4.8),
+        xytext=(1.15, 72.8),
+        ha="center",
+        va="center",
+        fontsize=7.8,
+        fontweight="bold",
+        color=C_NAVY,
+        bbox=dict(boxstyle="round,pad=0.28", facecolor="#EFF6FF", edgecolor=C_NAVY, lw=0.95),
+        arrowprops=dict(arrowstyle="->", color=C_NAVY, lw=1.2, connectionstyle="arc3,rad=-0.08"),
+    )
+
+    ax_b.text(
+        0.02,
+        44.5,
+        "C=16 低并发下原生广播型 AgRs\n少一次 metadata 同步；C≥64 后\n动态 MCCL A2A + Topo-EPLB 反超",
+        ha="center",
+        va="center",
+        fontsize=7.2,
+        color="#475569",
+        bbox=dict(boxstyle="round,pad=0.22", facecolor="#F8FAFC", edgecolor="#CBD5E1", lw=0.8),
+    )
+
+    ax_b.set_xticks(x_c)
+    ax_b.set_xticklabels([f"并发 C={c}\n({32 if c == 16 else c} req)" for c in concs], fontsize=8.8)
+    ax_b.set_ylabel("输出吞吐 Output Throughput (tok/s)")
+    ax_b.set_ylim(0, 82.0)
+    ax_b.set_title("(b) 场景 A（1024×128 均衡解码）三档并发输出吞吐对比")
+    ax_b.legend(loc="upper left", fontsize=7.5, frameon=True)
+    style_axes(ax_b)
+
+    # ---- Panel (c): Scenario A Latency (TTFT Mean + TPOT Mean / ITL P99) ----
+    gs_c = gridspec.GridSpecFromSubplotSpec(1, 2, subplot_spec=gs[1, 0], wspace=0.28)
+    ax_c1 = fig.add_subplot(gs_c[0, 0])
+    ax_c2 = fig.add_subplot(gs_c[0, 1])
+
+    markers = ["s", "^", "D", "o"]
+    lstyles = [":", "--", "-.", "-"]
+    lwidths = [1.8, 1.8, 2.0, 2.6]
+
+    for (tag, label, color), mk, ls, lw in zip(cfg_order, markers, lstyles, lwidths):
+        sub_t = sub_a[sub_a["config_tag"] == tag].sort_values("concurrency")
+        ttft_s = sub_t["ttft_mean_ms"].values / 1000.0
+        tpot_ms = sub_t["tpot_mean_ms"].values
+        ax_c1.plot(x_c, ttft_s, label=label, color=color, marker=mk, linestyle=ls, linewidth=lw, markersize=6.0)
+        ax_c2.plot(x_c, tpot_ms, label=label, color=color, marker=mk, linestyle=ls, linewidth=lw, markersize=6.0)
+
+    # Annotate key TTFT gains (placed cleanly in open bottom-right area, zero legend overlap)
+    c64_a = sub_a[sub_a["concurrency"] == 64].set_index("config_tag")
+    c128_a = sub_a[sub_a["concurrency"] == 128].set_index("config_tag")
+    c16_a = sub_a[sub_a["concurrency"] == 16].set_index("config_tag")
+
+    ttft_c64_red = (1.0 - c64_a.loc["vllm_mccl_topo_eplb", "ttft_mean_ms"] / c64_a.loc["vllm_agrs_no_eplb", "ttft_mean_ms"]) * 100.0
+    ttft_c128_red = (1.0 - c128_a.loc["vllm_mccl_topo_eplb", "ttft_mean_ms"] / c128_a.loc["vllm_agrs_no_eplb", "ttft_mean_ms"]) * 100.0
+    ax_c1.annotate(
+        f"C=64: {c64_a.loc['vllm_mccl_topo_eplb', 'ttft_mean_ms']/1000:.2f}s\nvs AgRs -{ttft_c64_red:.1f}%",
+        xy=(1, c64_a.loc["vllm_mccl_topo_eplb", "ttft_mean_ms"] / 1000.0 - 0.35),
+        xytext=(1.05, 4.0),
+        ha="center",
+        fontsize=7.2,
+        fontweight="bold",
+        color=C_NAVY,
+        bbox=dict(boxstyle="round,pad=0.22", facecolor="#EFF6FF", edgecolor=C_BLUE, lw=0.8),
+        arrowprops=dict(arrowstyle="->", color=C_BLUE, lw=1.0),
+    )
+    ax_c1.annotate(
+        f"C=128: {c128_a.loc['vllm_mccl_topo_eplb', 'ttft_mean_ms']/1000:.2f}s\nvs AgRs -{ttft_c128_red:.1f}%",
+        xy=(2, c128_a.loc["vllm_mccl_topo_eplb", "ttft_mean_ms"] / 1000.0 - 0.50),
+        xytext=(1.70, 9.6),
+        ha="center",
+        fontsize=7.2,
+        fontweight="bold",
+        color=C_NAVY,
+        bbox=dict(boxstyle="round,pad=0.22", facecolor="#EFF6FF", edgecolor=C_NAVY, lw=0.85),
+        arrowprops=dict(arrowstyle="->", color=C_NAVY, lw=1.0),
+    )
+    ax_c1.set_xticks(x_c)
+    ax_c1.set_xticklabels(["C=16", "C=64", "C=128"], fontsize=8.5)
+    ax_c1.set_ylabel("首字延迟 TTFT 均值 (s)")
+    ax_c1.set_ylim(0, 30.0)
+    ax_c1.set_xlim(-0.15, 2.22)
+    ax_c1.set_title("(c1) 场景 A 首字延迟 TTFT 均值", fontsize=10.2)
+    ax_c1.legend(loc="upper left", fontsize=6.9, frameon=True)
+    style_axes(ax_c1)
+
+    # Annotate C=128 TPOT lowest (placed cleanly in open bottom-right area) + C=16 ITL P99 -50.3%
+    tpot_topo_128 = c128_a.loc["vllm_mccl_topo_eplb", "tpot_mean_ms"]
+    tpot_def_128 = c128_a.loc["vllm_mccl_default_eplb", "tpot_mean_ms"]
+    tpot_no_128 = c128_a.loc["vllm_mccl_no_eplb", "tpot_mean_ms"]
+    tpot_red_def = (1.0 - tpot_topo_128 / tpot_def_128) * 100.0
+    tpot_red_no = (1.0 - tpot_topo_128 / tpot_no_128) * 100.0
+    itl16_def = c16_a.loc["vllm_mccl_default_eplb", "itl_p99_ms"]
+    itl16_topo = c16_a.loc["vllm_mccl_topo_eplb", "itl_p99_ms"]
+    itl16_red = (1.0 - itl16_topo / itl16_def) * 100.0
+
+    ax_c2.annotate(
+        f"C=128 TPOT 全场最低\n{tpot_topo_128:.0f} ms\n(vs Def -{tpot_red_def:.1f}% / 无EPLB -{tpot_red_no:.1f}%)",
+        xy=(2, tpot_topo_128 - 35),
+        xytext=(1.32, 760),
+        ha="center",
+        fontsize=7.1,
+        fontweight="bold",
+        color=C_NAVY,
+        bbox=dict(boxstyle="round,pad=0.24", facecolor="#EFF6FF", edgecolor=C_NAVY, lw=0.85),
+        arrowprops=dict(arrowstyle="->", color=C_NAVY, lw=1.05),
+    )
+    ax_c2.text(
+        0.72,
+        2420,
+        f"C=16 ITL P99 尾延迟:\nDefault {itl16_def:.0f} → Topo {itl16_topo:.0f} ms (-{itl16_red:.1f}%)",
+        ha="center",
+        va="center",
+        fontsize=7.1,
+        fontweight="bold",
+        color="#0F766E",
+        bbox=dict(boxstyle="round,pad=0.24", facecolor="#F0FDF4", edgecolor=C_TEAL, lw=0.85),
+    )
+    ax_c2.set_xticks(x_c)
+    ax_c2.set_xticklabels(["C=16", "C=64", "C=128"], fontsize=8.5)
+    ax_c2.set_ylabel("单 Token 生成延迟 TPOT 均值 (ms)")
+    ax_c2.set_ylim(250, 2700)
+    ax_c2.set_xlim(-0.15, 2.22)
+    ax_c2.set_title("(c2) 场景 A TPOT 均值与 ITL P99 对比", fontsize=10.2)
+    style_axes(ax_c2)
+
+    # ---- Panel (d): Scenario B (1536x32 Prefill-Heavy) Total Throughput & TTFT ----
+    ax_d = fig.add_subplot(gs[1, 1])
+    sub_b = df[df["profile"] == "prefill_heavy_1536x32"]
+
+    for (tag, label, color), off in zip(cfg_order, offsets):
+        vals = [sub_b[(sub_b["config_tag"] == tag) & (sub_b["concurrency"] == c)]["total_throughput_tps"].iloc[0] for c in concs]
+        edge = "#0F172A" if tag == "vllm_mccl_topo_eplb" else "white"
+        lw = 1.0 if tag == "vllm_mccl_topo_eplb" else 0.6
+        bars = ax_d.bar(x_c + off, vals, bw, label=label, color=color, edgecolor=edge, linewidth=lw)
+        for bar, val in zip(bars, vals):
+            ax_d.text(
+                bar.get_x() + bar.get_width() / 2.0,
+                val + 26,
+                f"{val:.0f}",
+                ha="center",
+                va="bottom",
+                fontsize=7.3,
+                fontweight="bold" if tag in ("vllm_mccl_topo_eplb", "vllm_mccl_default_eplb") else "normal",
+                color=C_NAVY if tag == "vllm_mccl_topo_eplb" else "#334155",
+            )
+
+    # Overlay TTFT Mean on right axis for AgRs vs Topo-EPLB (scaled to avoid intersecting bar labels)
+    ax_d2 = ax_d.twinx()
+    ttft_b_agrs = [sub_b[(sub_b["config_tag"] == "vllm_agrs_no_eplb") & (sub_b["concurrency"] == c)]["ttft_mean_ms"].iloc[0] / 1000.0 for c in concs]
+    ttft_b_topo = [sub_b[(sub_b["config_tag"] == "vllm_mccl_topo_eplb") & (sub_b["concurrency"] == c)]["ttft_mean_ms"].iloc[0] / 1000.0 for c in concs]
+    l1, = ax_d2.plot(x_c, ttft_b_agrs, color=C_RED, linestyle="--", marker="x", linewidth=1.8, markersize=6.5, label="TTFT 均值: 原版 AgRs (右轴)")
+    l2, = ax_d2.plot(x_c, ttft_b_topo, color=C_TEAL, linestyle="-", marker="o", linewidth=2.2, markersize=6.2, label="TTFT 均值: Topo-EPLB (右轴)")
+
+    c128_b = sub_b[sub_b["concurrency"] == 128].set_index("config_tag")
+    b_topo_vs_agrs = (c128_b.loc["vllm_mccl_topo_eplb", "total_throughput_tps"] / c128_b.loc["vllm_agrs_no_eplb", "total_throughput_tps"] - 1.0) * 100.0
+    b_def_vs_no = (c128_b.loc["vllm_mccl_default_eplb", "total_throughput_tps"] / c128_b.loc["vllm_mccl_no_eplb", "total_throughput_tps"] - 1.0) * 100.0
+    b_ttft_red = (1.0 - c128_b.loc["vllm_mccl_topo_eplb", "ttft_mean_ms"] / c128_b.loc["vllm_agrs_no_eplb", "ttft_mean_ms"]) * 100.0
+    b_gap = (c128_b.loc["vllm_mccl_topo_eplb", "total_throughput_tps"] / c128_b.loc["vllm_mccl_default_eplb", "total_throughput_tps"] - 1.0) * 100.0
+
+    ax_d.text(
+        0.52,
+        2280,
+        f"客观边界（32-tok 极短输出窗）:\n"
+        f"• C=128 EPLB 双雄大胜无 EPLB 基线 +{b_topo_vs_agrs:.1f}%–+{b_def_vs_no:.1f}%\n"
+        f"• Topo-EPLB TTFT 均值较 AgRs 降 -{b_ttft_red:.1f}% (37.0→30.2s)\n"
+        f"• 同步重排触发相位致 Topo vs Default 吞吐差 {b_gap:.1f}%（~2% 波动）",
+        ha="center",
+        va="center",
+        fontsize=7.1,
+        color="#1E293B",
+        bbox=dict(boxstyle="round,pad=0.25", facecolor="#FFFBEB", edgecolor=C_ORANGE, lw=0.85),
+    )
+
+    ax_d.set_xticks(x_c)
+    ax_d.set_xticklabels([f"并发 C={c}\n({32 if c == 16 else c} req)" for c in concs], fontsize=8.8)
+    ax_d.set_ylabel("总吞吐 Total Throughput (tok/s)")
+    ax_d2.set_ylabel("首字延迟 TTFT 均值 (s)", color="#0F766E")
+    ax_d2.tick_params(axis="y", colors="#0F766E")
+    ax_d.set_ylim(0, 3000)
+    ax_d2.set_ylim(0, 39.0)
+    ax_d2.grid(False)
+    ax_d2.spines["top"].set_visible(False)
+    ax_d.set_title("(d) 场景 B（1536×32 Prefill 密集）总吞吐与 TTFT 客观对比")
+    ax_d2.legend(handles=[l1, l2], loc="upper left", fontsize=7.2, frameon=True)
+    style_axes(ax_d)
+
+    fig.savefig(FIG_DIR / "fig7_vllm_serving_e2e.png")
+    plt.close(fig)
+
+
+# ---------------------------------------------------------------------------
+# Figure 8: MCCL 2.11.4 Protocol Sweep (RING_LL Lock) & 36L Qwen3-8B Proof
+# ---------------------------------------------------------------------------
+def plot_fig8_mccl_proto_simple() -> None:
+    sw = pd.read_csv(PHASE2_DIR / "mccl_proto_sweep.csv")
+    q8 = pd.read_csv(PHASE2_DIR / "qwen8b_mccl_proto_comparison.csv")
+    sw256 = sw[sw["size_mb"] == 256]
+
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(15.0, 5.9))
+    fig.suptitle(
+        "MCCL 2.11.4 协议锁定实证（MCCL_PROTO=Simple 失效）与 36 层 Qwen3-8B 2.41× 调参提速",
+        fontsize=13.2,
+        fontweight="bold",
+        y=0.975,
+    )
+
+    # ---- Left (a): 256MB Protocol & Algorithm Sweep ----
+    proto_specs = [
+        ("pure_default_unconfigured", "原生未调参", C_GRAY),
+        ("default_BUFF8M_CH28", "默认 (BUFF8M+CH28)", C_NAVY),
+        ("PROTO=Simple_BUFF8M_CH28", "PROTO=Simple", C_BLUE),
+        ("PROTO=Simple_ALGO=Ring_BUFF8M_CH28", "Simple+Ring", C_TEAL),
+        ("PROTO=Simple_ALGO=Tree_BUFF8M_CH28", "Simple+Tree", C_ORANGE),
+        ("PROTO=LL128_BUFF8M_CH28", "PROTO=LL128", C_PURPLE),
+    ]
+    col_specs = [
+        ("W8_full_dual_switch", "AllReduce", "8卡 AllReduce\n(256 MB)"),
+        ("W8_full_dual_switch", "ReduceScatter", "8卡 ReduceScatter\n(256 MB)"),
+        ("W4_intra_switch", "AlltoAll", "4卡同Switch\nAlltoAll (256 MB)"),
+        ("W8_full_dual_switch", "AlltoAll", "8卡跨Switch\nAlltoAll (256 MB)"),
+    ]
+
+    x = np.arange(len(col_specs))
+    n_bars = len(proto_specs)
+    bw = 0.13
+    for i, (tag, label, color) in enumerate(proto_specs):
+        off = (i - (n_bars - 1) / 2.0) * bw
+        vals = [
+            sw256[(sw256["topo_group"] == grp) & (sw256["op"] == op) & (sw256["tag"] == tag)]["bus_bw_gbs"].iloc[0]
+            for grp, op, _ in col_specs
+        ]
+        bars = ax1.bar(x + off, vals, bw, label=label, color=color, edgecolor="white", linewidth=0.5)
+        # Annotate pure_default and default_BUFF8M_CH28 with clean horizontal spacing
+        if tag in ("pure_default_unconfigured", "default_BUFF8M_CH28"):
+            for j, (bar, v) in enumerate(zip(bars, vals)):
+                bx = bar.get_x() + bar.get_width() / 2.0
+                if j >= 2:
+                    # Slight horizontal shift so adjacent AlltoAll labels never crowd
+                    bx = bx - 0.04 if tag == "pure_default_unconfigured" else bx + 0.05
+                    by = v + (0.6 if tag == "pure_default_unconfigured" else 1.55)
+                else:
+                    by = v + 0.65
+                ax1.text(
+                    bx,
+                    by,
+                    f"{v:.1f}",
+                    ha="center",
+                    va="bottom",
+                    fontsize=7.3,
+                    fontweight="bold" if tag == "default_BUFF8M_CH28" else "normal",
+                    color=C_NAVY if tag == "default_BUFF8M_CH28" else "#475569",
+                )
+
+    w4_a2a = sw256[(sw256["topo_group"] == "W4_intra_switch") & (sw256["op"] == "AlltoAll") & (sw256["tag"] == "default_BUFF8M_CH28")]["bus_bw_gbs"].iloc[0]
+    w8_a2a = sw256[(sw256["topo_group"] == "W8_full_dual_switch") & (sw256["op"] == "AlltoAll") & (sw256["tag"] == "default_BUFF8M_CH28")]["bus_bw_gbs"].iloc[0]
+    w8_ar_raw = sw256[(sw256["topo_group"] == "W8_full_dual_switch") & (sw256["op"] == "AllReduce") & (sw256["tag"] == "pure_default_unconfigured")]["bus_bw_gbs"].iloc[0]
+    w8_ar_tuned = sw256[(sw256["topo_group"] == "W8_full_dual_switch") & (sw256["op"] == "AllReduce") & (sw256["tag"] == "default_BUFF8M_CH28")]["bus_bw_gbs"].iloc[0]
+
+    # Callout: Protocol lock
+    ax1.text(
+        0.52,
+        29.8,
+        f"BUFF8M+CH28 提速 {w8_ar_tuned/w8_ar_raw:.2f}×，但全部 5 种\n"
+        f"协议/算法带宽完全平齐（波动 < ±0.2%）：\n"
+        f"MCCL_DEBUG 虽解析 Simple 并清零 Ring/LL 表，\n"
+        f"二进制仍强制锁定 RING_LL 核函数",
+        ha="center",
+        va="center",
+        fontsize=7.8,
+        fontweight="bold",
+        color=C_NAVY,
+        bbox=dict(boxstyle="round,pad=0.30", facecolor="#EFF6FF", edgecolor=C_BLUE, lw=0.95),
+    )
+
+    # Callout: 2.50x (2.46x @CH16) AlltoAll cross-switch cliff
+    ax1.annotate(
+        "",
+        xy=(2.95, w8_a2a + 2.5),
+        xytext=(2.32, w4_a2a - 0.8),
+        arrowprops=dict(arrowstyle="->", color=C_RED, lw=1.8, connectionstyle="arc3,rad=-0.18"),
+    )
+    ax1.text(
+        3.02,
+        32.5,
+        f"AlltoAll 跨 Switch\n物理断崖\n{w4_a2a:.1f} → {w8_a2a:.1f} GB/s\n({w4_a2a/w8_a2a:.2f}× 直降)",
+        ha="center",
+        va="center",
+        fontsize=7.8,
+        fontweight="bold",
+        color=C_RED,
+        bbox=dict(boxstyle="round,pad=0.25", facecolor="#FEF2F2", edgecolor=C_RED, lw=0.9),
+    )
+
+    ax1.set_xticks(x)
+    ax1.set_xticklabels([c[2] for c in col_specs], fontsize=8.6)
+    ax1.set_ylabel("总线带宽 BusBW (GB/s)")
+    ax1.set_ylim(0, 48.0)
+    ax1.set_xlim(-0.55, 3.62)
+    ax1.set_title("(a) 256 MB 集合通信协议/算法扫描（±0.2% 全平齐）")
+    ax1.legend(loc="upper left", ncol=2, fontsize=7.3, frameon=True)
+    style_axes(ax1)
+
+    # ---- Right (b): 36L Qwen3-8B Real Training Step Time & Throughput ----
+    bar_labels = [
+        "FSDP2\n原生未调参",
+        "FSDP2\n默认+BUFF8M\n+CH28",
+        "FSDP2\nPROTO=Simple\n+BUFF8M+CH28",
+        "2×4 HSDP\n默认+BUFF8M\n+CH28",
+        "2×4 HSDP\nPROTO=Simple\n+BUFF8M+CH28",
+    ]
+    step_s = q8["mean_step_ms"].values / 1000.0
+    tps = q8["tokens_per_sec"].values
+    mfu = q8["mfu_76_26tf_pct"].values
+    exp_mccl = q8["exposed_mccl_pct"].values
+
+    bar_colors = [C_GRAY, C_NAVY, C_BLUE, C_ORANGE, "#D35400"]
+    x2 = np.arange(len(bar_labels))
+    bars2 = ax2.bar(x2, step_s, width=0.56, color=bar_colors, edgecolor="#1E293B", linewidth=0.75)
+
+    for i, (bar, s_val, t_val, m_val) in enumerate(zip(bars2, step_s, tps, mfu)):
+        lbl = f"{s_val:.3f} s" if i >= 1 else f"{s_val:.2f} s"
+        ax2.text(
+            bar.get_x() + bar.get_width() / 2.0,
+            s_val + 0.22,
+            f"{lbl}\n({t_val:.0f} tok/s)",
+            ha="center",
+            va="bottom",
+            fontsize=7.6,
+            fontweight="bold" if i in (0, 1, 2) else "normal",
+            color="#0F172A",
+        )
+
+    # Speedup arrow 0 -> 1 (clean curved arrow staying left of FSDP2 bracket, zero crossings!)
+    speedup = step_s[0] / step_s[1]
+    ax2.annotate(
+        "",
+        xy=(0.76, step_s[1] + 1.35),
+        xytext=(0.30, step_s[0] - 0.55),
+        arrowprops=dict(arrowstyle="->", color=C_TEAL, lw=1.7, connectionstyle="arc3,rad=-0.22"),
+    )
+    ax2.text(
+        1.15,
+        11.65,
+        f"BUFF8M+CH28 调参\n{speedup:.2f}× 端到端提速\nMFU {mfu[0]:.2f}% → {mfu[1]:.2f}%",
+        ha="center",
+        va="center",
+        fontsize=7.9,
+        fontweight="bold",
+        color="#0F766E",
+        bbox=dict(boxstyle="round,pad=0.28", facecolor="#F0FDF4", edgecolor=C_TEAL, lw=0.95),
+    )
+
+    # Zero-diff brackets for FSDP2 and HSDP pairs
+    for idx_l, idx_r, y_br, label_txt, col in [
+        (1, 2, 7.20, f"FSDP2 几乎完全重合\nΔ = {(step_s[2]-step_s[1])/step_s[1]*100:+.2f}% | 暴露 MCCL {exp_mccl[2]:.1f}%", C_BLUE),
+        (3, 4, 9.15, f"2×4 HSDP 完全重合\nΔ = {(step_s[4]-step_s[3])/step_s[3]*100:+.2f}% | 暴露 MCCL {exp_mccl[4]:.1f}%", C_RED),
+    ]:
+        ax2.plot([idx_l, idx_l, idx_r, idx_r], [y_br - 0.25, y_br, y_br, y_br - 0.25], color=col, lw=1.3)
+        ax2.text(
+            (idx_l + idx_r) / 2.0,
+            y_br + 0.20,
+            label_txt,
+            ha="center",
+            va="bottom",
+            fontsize=7.4,
+            fontweight="bold",
+            color=col,
+            bbox=dict(boxstyle="round,pad=0.20", facecolor="white", edgecolor=col, lw=0.8),
+        )
+
+    ax2.text(
+        3.15,
+        12.70,
+        "Perfetto 实锤（qwen8b_*_simple.json.gz）：\nPROTO=Simple 下 Top Kernel 仍为 RING_LL",
+        ha="center",
+        va="center",
+        fontsize=7.6,
+        fontweight="bold",
+        color="#7C2D12",
+        bbox=dict(boxstyle="round,pad=0.26", facecolor="#FFF7ED", edgecolor=C_ORANGE, lw=0.9),
+    )
+
+    ax2.set_xticks(x2)
+    ax2.set_xticklabels(bar_labels, fontsize=8.1)
+    ax2.set_ylabel("单步训练耗时 Mean Step Time (s，越低越好)")
+    ax2.set_ylim(0, 14.3)
+    ax2.set_title("(b) 36 层全量 Qwen3-8B 训练步时与吞吐（8 卡, bsz=2, seq=512）")
+    style_axes(ax2)
+
+    plt.tight_layout(rect=[0, 0, 1, 0.935])
+    fig.savefig(FIG_DIR / "fig8_mccl_proto_simple.png")
+    plt.close(fig)
+
+
 def main() -> None:
+    parser = argparse.ArgumentParser(description="Generate Chinese analysis figures for topo-moe-ep.")
+    parser.add_argument("--phase2-only", action="store_true", help="Only regenerate fig7 and fig8.")
+    args = parser.parse_args()
+
     FIG_DIR.mkdir(parents=True, exist_ok=True)
     setup_style()
-    plot_fig1_mccl_roofline()
-    plot_fig2_router_skew_and_drift()
-    plot_fig3_moe48l_ablation()
-    plot_fig4_pareto_and_migration()
-    plot_fig5_mp22_hardware_findings()
-    plot_fig6_qwen8b_async_dcp()
-    print("Regenerated 6 figures in:", FIG_DIR)
+    if not args.phase2_only:
+        plot_fig1_mccl_roofline()
+        plot_fig2_router_skew_and_drift()
+        plot_fig3_moe48l_ablation()
+        plot_fig4_pareto_and_migration()
+        plot_fig5_mp22_hardware_findings()
+        plot_fig6_qwen8b_async_dcp()
+    plot_fig7_vllm_serving_e2e()
+    plot_fig8_mccl_proto_simple()
+    print("Regenerated figures in:", FIG_DIR)
 
 
 if __name__ == "__main__":

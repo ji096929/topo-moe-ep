@@ -1,6 +1,6 @@
-# 8×MTT S4000 真机实测定位的 7 个底层缺陷与上游开源 PR/Issue 清单
+# 8×MTT S4000 真机实测定位的 12 个底层缺陷与上游开源 PR/Issue 清单
 
-本文档系统汇总在单机 8×摩尔线程 MTT S4000（`mp_22` 架构、驱动 `5.2.0-server`、`torch_musa 2.11.0.post1`、`MCCL 2.11.4`、`vllm 0.29.1.dev0.musa`、`PyTorch 2.11`）全栈实验过程中定位并实证的 **7 项真实底层缺陷与开源贡献素材**。每条均附现象、根因分析、最小复现指引与工程修复方案，可直接转化为上游 PR 或 Issue。
+本文档系统汇总在单机 8×摩尔线程 MTT S4000（`mp_22` 架构、驱动 `5.2.0-server`、`torch_musa 2.11.0.post1`、`MCCL 2.11.4`、`vllm 0.29.1.dev0.musa`、`PyTorch 2.11`）Phase 1 底层评测与 Phase 2 真实 `vLLM 0.29.1` 8 卡高并发在线 Serving 改造全过程中定位并实证的 **12 项真实底层缺陷与开源贡献素材**（Phase 1 底层栈 7 项 + Phase 2 `vllm-musa 0.29.1` 5 项）。每条均附现象、根因分析、源码文件与行号、对应离线日志证据及修复补丁/规避方案，文末附 [patches/vllm_029_topo_eplb.patch](../patches/vllm_029_topo_eplb.patch) 的上游 PR-1 / PR-2 拆分提交指南。
 
 ---
 
@@ -8,13 +8,18 @@
 
 | # | 目标开源仓库 / 组件 | 问题定性 | 实测影响 | 本仓库对应实现 / 证据 |
 | :---: | :--- | :--- | :--- | :--- |
-| 1 | `vllm-project/vllm` | 架构缺失 + Docstring 错误 | `DefaultEplbPolicy` 跨 Switch 流量不降反升（`-0.12%`），仅 `1.008×` | [vllm_eplb_topo.py](../src/topo_moe_ep/vllm_eplb_topo.py) / [vllm_topo_eplb_design.md](../patches/vllm_topo_eplb_design.md) |
+| 1 | `vllm-project/vllm` | 架构缺失 + Docstring 错误 | `DefaultEplbPolicy` 跨 Switch 流量不降反升（`-0.12%`），仅 `1.008×`；实装 `Topo-EPLB` 在线跨 Switch `-37.2%`、`C=128` 吞吐 `+5.7%` | [vllm_029_topo_eplb.patch](../patches/vllm_029_topo_eplb.patch) / [vllm_eplb_topo.py](../src/topo_moe_ep/vllm_eplb_topo.py) |
 | 2 | `vllm-musa` / `S4000_ops` | 缺失调优配置 + 后端分发冲突 | 默认 MoE Triton 慢至 `12.29×`；开启 `use_mp22_fused_moe` 加载调优 JSON 直接非法访存崩溃 | [configs/vllm_moe/](../configs/vllm_moe/) / [s4000_moe_config_tuning.csv](../results/s4000_8gpu/s4000_moe_config_tuning.csv) |
 | 3 | `MooreThreads/torch_musa` | 算子反向正确性 Bug | `torch._grouped_mm` 反向遇 0-token 空专家残留脏梯度（`dw norm=39.20`），梯度余弦跌至 `0.0267` | [moe12l_train_gmm_seq128.json](../results/s4000_8gpu/moe12l_train_gmm_seq128.json) |
 | 4 | `muBLAS` (`torch_musa`) | BF16 反向 GEMM INT32 溢出 | `vocab × K × 4 ≥ 2³¹`（如 Qwen3-8B `lm_head`）反向直接 SIGSEGV 崩溃 | [fsdp_dcp_audit.py](../src/topo_moe_ep/fsdp_dcp_audit.py) |
 | 5 | `MCCL 2.11.4` (`torch_musa`) | 集合通信驱动双 Bug | `float64 ReduceOp.MAX` 恒返回 `1.000`；`all_to_all_single` 遇 0 分片报 `invalid argument` | [03_bench_moe_ablation.py](../benchmarks/03_bench_moe_ablation.py) |
 | 6 | `pytorch/pytorch` + `torch_musa` | PyTorch DCP 在 MUSA 下双必崩 | 默认 `FileSystemWriter(thread_count=1)` 抛 `CheckpointException`；`DefaultStager(pin=True)` 缺 `cudart` 必崩 | [fsdp_dcp_audit.py](../src/topo_moe_ep/fsdp_dcp_audit.py) / [qwen8b_fsdp_dcp_final.json](../results/s4000_8gpu/qwen8b_fsdp_dcp_final.json) |
-| 7 | `MCCL 2.11.4` + `mp_22` 硬件栈 | 协议与硬件重叠天花板实证 | `RING_LL` 使 `2×4 HSDP` 反慢 `+34.0%`；`mp_22` 双流重叠上限仅 `6.1%–12.9%` 使 TBO 负收益 | [mp22_dual_stream_overlap.csv](../results/s4000_8gpu/mp22_dual_stream_overlap.csv) / [qwen8b_trace_breakdown.csv](../results/s4000_8gpu/qwen8b_trace_breakdown.csv) |
+| 7 | `MCCL 2.11.4` + `mp_22` 硬件栈 | 协议锁定与双流重叠天花板实证 | `MCCL_PROTO=Simple` 成本表掩码却二进制锁定 `RING_LL`，致 `2×4 HSDP` 反慢 `+34.0%–35.2%`；`mp_22` 双流重叠上限 `6.1%–12.9%` | [mccl_proto_sweep.csv](../results/s4000_8gpu/phase2/mccl_proto_sweep.csv) / [qwen8b_mccl_proto_comparison.csv](../results/s4000_8gpu/phase2/qwen8b_mccl_proto_comparison.csv) |
+| **8** | **`vllm-musa 0.29.1`** (`utils/nccl.py`) | **MUSA `libmccl.so` 自动发现缺失** | 未手动设置 `VLLM_NCCL_SO_PATH` 时 `find_nccl_library()` 直接抛 `ValueError` 启动失败 | [vllm_029_topo_eplb.patch](../patches/vllm_029_topo_eplb.patch) / [test_vllm_patch_integration.py](../benchmarks/phase2/test_vllm_patch_integration.py) |
+| **9** | **`vllm-musa 0.29.1` + `torch_musa`** | **Piecewise MUSA Graph 捕获必崩/超时** | 8 卡 DP+EP 默认 `capture_end()` 报 `MUSA error: invalid argument`；拆分捕获 51 档超时触发 `shm_broadcast` 失联 | 离线日志 `vllm_stock_no_eplb.log` / `vllm_piecewise_split.log` |
+| **10** | **`vllm-musa 0.29.1`** (`triton_moe.py`) | **小 Batch `fused_moe_gemv` 忽略 `expert_map`** | `M ≤ 16` 解码路由至 S4000 GEMV，未初始化远端 EP 槽位，导致 EP=8 输出乱码/数值损坏 | [vllm_029_topo_eplb.patch](../patches/vllm_029_topo_eplb.patch) / 离线日志 `vllm_stock_no_eplb_eager.log` |
+| **11** | **`vllm-musa 0.29.1`** (`eplb_state.py` + 异步调度) | **MUSA 设备索引缺失 + Async EPLB 死锁** | `device.type == "cuda"` 漏判 MUSA；开启 `use_async=True` 在 `C=64/128` 对 Default 与 Topo 均必发跨进程死锁 | [vllm_029_topo_eplb.patch](../patches/vllm_029_topo_eplb.patch) / 离线日志 `vllm_bench_*_async_deadlock.log` |
+| **12** | **`vllm-musa 0.29.1` + `MCCL 2.11.4`** | **`ProcessGroupMCCL` 0 分片污染引发延迟崩溃** | MoE 动态 `AlltoAll` 触发 `ProcessGroupMCCL.cpp:4898 invalid argument`，继而在 `workspace.py` 爆 `MUSA error: operation not permitted` | [vllm_029_topo_eplb.patch](../patches/vllm_029_topo_eplb.patch) / 离线日志 `vllm_topo_mccl_a2a_test.log` |
 
 ---
 
@@ -119,6 +124,100 @@
    - 在 8×S4000 上运行零开销双流并发微基准（`4×4096³ BF16 GEMM` 与 `64 MB MCCL AlltoAll` 分别提交至独立 MUSA Stream），遍历 `MCCL_NCHANNELS = 2 / 4 / 8 / 28`，硬件重叠效率仅 **`8.2% / 8.8% / 6.1% / 12.9%`**（[mp22_dual_stream_overlap.csv](../results/s4000_8gpu/mp22_dual_stream_overlap.csv)）。
    - 该实测与 `torch_musa/distributed/_composable/fsdp/patch.py:217` 显式打印 `UserWarning: The overlapping of FSDP2 was disabled on musa arch older than mp_31` 完全吻合。
    - **架构启示**：在 `mp_22`（及类似缺乏异步通信引擎/SM 抢占隔离的硬件）上，不能盲目照搬 H100 的微批拆分重叠（TBO），而应优先通过 **Topo-EPLB + 源端亲和路由** 从源头削减通信字节量。
-2. **`MCCL 2.11.4` 强制 `RING_LL` 导致 `2×4 HSDP` 负收益**：
-   - Perfetto Trace 核实 `AllReduce / AllGather / ReduceScatter` 全部落入 `RING_LL` 协议，使 4 卡域内与 4 卡跨 Switch 带宽无显著差异（`10.67 vs 10.68 GB/s`），因此将 8 卡 `FSDP2` 改为 `2×4 HSDP` 并未加速域内分片通信，反而净增 **`+3.54 s`**（2 步）跨 Switch `AllReduce`，整体训练反慢 **`+34.0%`**（[qwen8b_trace_breakdown.csv](../results/s4000_8gpu/qwen8b_trace_breakdown.csv)）。
-   - **上游建议**：在 MCCL 后续版本中为 PCIe Switch 内高带宽 P2P 拓扑开放 `RING_SIMPLE / TREE` 协议选择，释放多 Switch 机内 HSDP 与 FSDP2 的真实拓扑红利。
+2. **`MCCL 2.11.4` 二进制强制锁定 `RING_LL`（Phase 2 铁证定案）**：
+   - Phase 1 Perfetto Trace 核实 `AllReduce / AllGather / ReduceScatter` 全部落入 `RING_LL` 协议，使 4 卡域内与 4 卡跨 Switch 带宽无显著差异，因此将 8 卡 `FSDP2` 改为 `2×4 HSDP` 并未加速域内分片通信，反而净增 **`+3.54 s`**（2 步）跨 Switch `AllReduce`，整体训练反慢 **`+34.0%`**（[qwen8b_trace_breakdown.csv](../results/s4000_8gpu/qwen8b_trace_breakdown.csv)）。
+   - **Phase 2 破壁扫描与负结果定案**（[mccl_proto_sweep.csv](../results/s4000_8gpu/phase2/mccl_proto_sweep.csv)、[qwen8b_mccl_proto_comparison.csv](../results/s4000_8gpu/phase2/qwen8b_mccl_proto_comparison.csv)、离线日志 `mccl_debug_default.log` / `mccl_debug_Simple.log` / `mccl_debug_Simple_Ring.log` / `mccl_debug_LL128.log`）：
+     - 在 `MCCL_BUFFSIZE=8MB, CH=28` 下遍历 `MCCL_PROTO={default, Simple, LL, LL128}` 与 `MCCL_ALGO={Ring, Tree}` 共 252 组测试，8 卡 256 MB `AllReduce` 带宽全部死锁在 **`17.596–17.615 GB/s`**（波动 `< ±0.06%`），36 层 `Qwen3-8B` FSDP2（`5.021 s vs 5.025 s`）与 `2×4 HSDP`（`6.787 s vs 6.782 s`）步时完全重合。
+     - `MCCL_DEBUG=INFO` 显示前端确实解析了 `MCCL_PROTO=Simple` 并把成本表中 `Ring/LL` 带宽清零（`6.6/24.0 → 6.6/0.0`），但新采 2 份 Perfetto Trace（`phase2_results/traces/qwen8b_fsdp2_simple.json.gz` 与 `qwen8b_hsdp2x4_simple.json.gz`）证实运行时 GPU 仍派发 `mcclKernel_ReduceScatter_RING_LL_PreMulSum_float` / `mcclKernel_AllReduce_RING_LL_PreMulSum_float`（暴露 MCCL 占比 `65.47% / 71.97%`）。
+   - **上游建议**：在 MCCL 后续版本中为 PCIe Switch 内高带宽 P2P 拓扑真正放开 `RING_SIMPLE / TREE` 运行时核函数派发，而非仅修改初始化成本表，从而释放多 Switch 机内 HSDP 与 FSDP2 的真实拓扑红利。
+
+---
+
+## 8. `vLLM-MUSA 0.29.1`：`vllm/utils/nccl.py` 缺少 MUSA `libmccl.so` 自动发现
+
+- **现象**：在未手动 export `VLLM_NCCL_SO_PATH` 的默认环境中运行 `vllm serve --data-parallel-size 8 --enable-expert-parallel` 或调用 `find_nccl_library()` 时，vLLM 直接抛出 **`ValueError: NCCL only supports CUDA and ROCm backends.`** 导致初始化失败。
+- **源码根因**：`vllm/utils/nccl.py:30-35` 仅判断了 `torch.version.cuda is not None`（加载 `libnccl.so.2`）和 `torch.version.hip is not None`（加载 `librccl.so.1`），完全遗漏了 `torch.musa` / `VLLM_TARGET_DEVICE == "musa"` 分支。
+- **对应离线日志与测试**：对照日志 `vllm_stock_no_eplb.log` L197（依赖外设 `VLLM_NCCL_SO_PATH`）与补丁后集成测试 [benchmarks/phase2/test_vllm_patch_integration.py](../benchmarks/phase2/test_vllm_patch_integration.py)（`test_nccl_musa_auto_discovery`，显式清除 `VLLM_NCCL_SO_PATH` 后通过）。
+- **修复补丁**（已实装于 [patches/vllm_029_topo_eplb.patch](../patches/vllm_029_topo_eplb.patch) `vllm/utils/nccl.py:33-46`）：新增 MUSA 平台分支，按 `MUSA_HOME/lib/libmccl.so` → `/usr/local/musa-5.2.0/lib/libmccl.so` → `libmccl.so.2` → `libmccl.so` 顺序自动探测动态库。
+
+---
+
+## 9. `vLLM-MUSA 0.29.1` + `torch_musa`：8 卡 DP+EP 下 Piecewise MUSA Graph 捕获必崩与超时
+
+- **现象**：
+  1. 在 8×MTT S4000 上以默认编译/图捕获配置启动 `vllm serve --data-parallel-size 8 --enable-expert-parallel`（`Qwen3-30B-A3B`），在初始化阶段 `determine_available_memory() -> profile_cudagraph_memory() -> capture(PIECEWISE)` 结束首档捕获时直接崩溃：
+     `RuntimeError: MUSA error: invalid argument`（并伴随 `UserWarning: Funtions c10_retrieve_device_side_assertion_info() is not implemented now!`）。
+  2. 尝试通过拆分 compilation/piecewise 图规避报错时，单个 batch 档位捕获耗时高达 `~15 s`（共 51 档，预计超过 12 分钟），仅捕获至 5/51 档即触发 `shm_broadcast.py:801` 60 秒共享内存广播超时挂死。
+- **源码根因**：`vllm/compilation/cuda_graph.py:313` → `torch_musa/musa_graph/graphs.py:232` → `graphs.py:93`（`super().capture_end()`），`torch_musa` 当前版本的 MUSA Graph 流捕获与多卡 DP+EP `MCCL` 集合通信及 Piecewise 分段图生命周期存在驱动级兼容性缺陷。
+- **对应离线日志**：`phase2_results/logs/vllm_stock_no_eplb.log`（L483–563）与 `phase2_results/logs/vllm_piecewise_split.log`（L480–484）。
+- **工程规避方案**：8 卡 DP+EP 在线服务统一开启 `--enforce-eager`，在约 `135–138 s` 内稳定完成全 8 卡权重加载与服务就绪；同时我们的 `Source-Aware LUT` 保持 100% 静态张量地址不变，待上游 `torch_musa` 修复 Graph 捕获后无需改动任何路由代码即可无缝开启 Graph 加速。
+
+---
+
+## 10. `vLLM-MUSA 0.29.1`：`triton_moe.py` 小 Batch `S4000 fused_moe_gemv` 忽略 `expert_map` 导致 EP 解码乱码
+
+- **现象**：开启 `--enforce-eager` 成功拉起原版 `vllm-musa 0.29.1` 8 卡 `DP=8 + EP=8` 服务后，Prefill 阶段输出正常，但一进入小批量 Decode（`M ≤ 16`），生成内容立刻退化为严重乱码/重复无意义字符。
+- **源码根因**：`vllm/model_executor/layers/fused_moe/experts/triton_moe.py:233-244` 及 L432 的下游定制补丁 `MT-FIX-BF16-MOE-GEMV`（`_use_s4000_unquant_gemv()`）未接收 `expert_map` 参数。当 `EP=8` 且当前步 `num_tokens ≤ 16` 时，框架错误路由至 S4000 专用 `fused_moe_gemv`（日志打印 `MT-FIX-BF16-MOE-GEMV: using S4000 fused_moe_gemv for unquantized MoE (M=16/8/9)`），但该底层算子**不支持 `expert_map` 过滤**，直接跳过非本卡 EP 专家行而未清零 `intermediate_cache3` 缓冲区，导致后续 `ReduceScatter` / 归约把未初始化显存垃圾混入隐藏状态，彻底污染输出。
+- **对应离线日志**：
+  - 触发日志：`phase2_results/logs/vllm_stock_no_eplb_eager.log`（L424、L449、L867）；
+  - 修复验证日志：`phase2_results/logs/vllm_no_eplb_fixed.log`、`phase2_results/logs/vllm_g1_no_eplb.log` 及全矩阵 4 组服务 3 领域质量抽检（[vllm_serving_bench.json](../results/s4000_8gpu/phase2/vllm_serving_bench.json) `quality_samples` 100% 正常）。
+- **修复补丁**（已实装于 [patches/vllm_029_topo_eplb.patch](../patches/vllm_029_topo_eplb.patch) `vllm/model_executor/layers/fused_moe/experts/triton_moe.py:233-246,435`）：向 `_use_s4000_unquant_gemv()` 传入 `expert_map`，并在首行守卫 `if expert_map is not None: return False`，使 EP 模式下小 Batch 正确回落至支持 `expert_map` 且已挂载 S4000 调优 JSON 的 Triton `fused_experts` 路径。
+
+---
+
+## 11. `vLLM-MUSA 0.29.1`：`eplb_state.py` MUSA 设备索引漏判与 Async EPLB 高并发跨进程死锁
+
+- **现象与两层根因**：
+  1. **设备索引漏判（源码 Bug）**：`vllm/distributed/eplb/eplb_state.py:293-296` 硬编码 `if self.device.type == "cuda":`，在 MUSA 平台（`self.device.type == "musa"`）下直接跳过分支，导致 `self.cuda_device_index` 保持 `None`，异步 EPLB 后台工作线程无法绑定当前 GPU 设备。
+  2. **Async EPLB 高并发跨进程死锁**：修复上述 `cuda_device_index` 并启用 `use_async=True`（后台使用 `TorchDistGlooStagedEplbCommunicator` 在线搬运权重，与前台 `MCCL AlltoAll` 及 V1 异步调度 `sample_tokens` 并发）后，8 卡 `DP=8 + EP=8` 在持续压测触发在线重排时，**无论是原版 `DefaultEplb` 还是 `Topo-EPLB` 均必然发生跨进程死锁**：
+     - `vllm_mccl_default_eplb` 在 `decode_balanced C=64` 阶段彻底卡死，全部 DP EngineCore 打印 `shm_broadcast.py:801 No available shared memory broadcast block found in 60 seconds`，随后在 `vllm/v1/engine/core.py:1376` 抛出 **`TimeoutError: RPC call to sample_tokens timed out.`**，后续 5 档测试全部 `0/N` 失败；
+     - `vllm_mccl_topo_eplb` 撑过前 5 档后在 `prefill_heavy C=128` 第 10 次重排时同样在 `shm_broadcast.py:801` 死锁（`EngineCore` 出现 `coordinator.py:406 out-of-order step` 告警后卡死），仅完成 `58/128` 请求（`TPOT Mean` 畸变至 `112,856 ms`）。
+- **对应离线日志**：`phase2_results/logs/vllm_bench_vllm_mccl_default_eplb_async_deadlock.log`（L1586、L2015、L2938）、`phase2_results/logs/vllm_bench_vllm_mccl_topo_eplb_async_deadlock.log`（L2390–2404）、`phase2_results/logs/matrix_runner.log`（L92）及 `phase2_results/csv/vllm_serving_bench_async_backup.json`。
+- **修复补丁与工程规避**：
+  - 补丁 `vllm/distributed/eplb/eplb_state.py:303-306` 将设备判断修复为 `if self.device.type in ("cuda", "musa"):` 并统一走 `torch.accelerator.current_device_index()`；
+  - 在 `vllm-musa 0.29.1` 尚未解决 Gloo 后台线程与 MCCL/MUSA 流并发死锁前，生产配置采用 **`use_async=False`（同步重排）**，并借助 `Topo-EPLB` 的匈牙利槽位复用将每次同步停顿由 `Default` 的 `8.41 s` 大幅压低至 **`5.57 s`（`-33.7%`）**，全矩阵 24 组并发 100% 零失败通过（见离线日志 `matrix_runner_sync_eplb.log`）。
+
+---
+
+## 12. `vLLM-MUSA 0.29.1` + `MCCL 2.11.4`：`ProcessGroupMCCL` 0 分片异常污染上下文触发延迟崩溃
+
+- **现象**：在 `vLLM` 模块化 MoE 后端（`FusedMoEPrepareAndFinalizeModular`）中若通过 `torch.distributed` / `ProcessGroupMCCL` 执行动态 `All-to-All` 且存在 0 长度分片（在 `profile_run` 或稀疏路由下极易出现），底层 MCCL 立刻连续打印 7 行错误：
+  `[Error] MCCL error in: /data/gh/git/torch_musa/torch_musa/csrc/distributed/ProcessGroupMCCL.cpp:4898, invalid argument, MCCL version 2.11.4`；
+  随后该异步错误污染 MUSA 上下文，在下一处同步显存管理调用 `vllm/model_executor/layers/fused_moe/modular_kernel.py:1174 → vllm/v1/worker/workspace.py:206 → torch_musa._MUSAC._musa_emptyCache()` 处延迟抛出极具迷惑性的 **`RuntimeError: MUSA error: operation not permitted`**。
+- **源码根因**：与缺陷 #5.2 同源，`ProcessGroupMCCL` 未对 0 字节分片做安全跳过，且异步错误未在通信调用点立即收敛，导致在 `workspace.py` 分配 MoE 临时显存时才爆出 `operation not permitted`。
+- **对应离线日志**：
+  - 崩溃日志：`phase2_results/logs/vllm_topo_mccl_a2a_test.log`（L330–336 & L523–539）；
+  - 修复验证日志：`phase2_results/logs/vllm_topo_mccl_a2a_smoke.log` 及全部 4 组完整线上 Serving 日志（`vllm_bench_vllm_mccl_*.log`）。
+- **修复补丁**（已实装于 [patches/vllm_029_topo_eplb.patch](../patches/vllm_029_topo_eplb.patch) `vllm/model_executor/layers/fused_moe/prepare_finalize/mccl_all2all.py`）：绕开 `torch.distributed.all_to_all_single`，在 `_pynccl_all_to_all_v_multi()` 中直接调用 vLLM `pynccl_comm` 的 `group_start() + send/recv + group_end()` 融合派发，**显式跳过 `send_count == 0` / `recv_count == 0` 的空分片，并对 `peer == ep_rank` 的本卡 token 执行设备内直接切片拷贝**，彻底消除 `ProcessGroupMCCL.cpp:4898` 与下游 `operation not permitted` 异常。
+
+---
+
+## `patches/vllm_029_topo_eplb.patch` 上游 PR 拆分提交指南
+
+完整 8 卡实测通过的标准补丁归档于 [patches/vllm_029_topo_eplb.patch](../patches/vllm_029_topo_eplb.patch)（共 **1,582 行**，涉及 **11 个文件**，其中 `base_router.py` Triton Kernel **0 行改动**）。为最大化上游合入成功率，建议按职责拆分为 **2 个独立 PR** 提交：
+
+### 补丁文件变更明细与 PR 归属
+
+| 文件路径（相对 `vllm/`） | 增 / 删行数 | 核心职责 | 归属 PR |
+| :--- | :---: | :--- | :---: |
+| `vllm/distributed/eplb/policy/topology_aware.py`（新增） | `+773 / -0` | `TopologyAwareEplbPolicy`（跨 Switch 覆盖 + 匈牙利槽位复用）+ `compute_source_aware_logical_maps()` + `estimate_routing_locality()` | **PR-1 (`vllm`)** |
+| `vllm/distributed/eplb/eplb_state.py` | `+113 / -7` | 按 Rank 构建 Source-Aware LUT 写入固定 1024 槽缓冲 + 修复 `device.type in ("cuda", "musa")` | **PR-1 (`vllm`)** |
+| `vllm/distributed/eplb/policy/__init__.py` | `+6 / -1` | 注册 `EPLB_POLICIES["topology_aware"]` | **PR-1 (`vllm`)** |
+| `vllm/config/parallel.py` | `+16 / -3` | 扩展 `EPLBPolicyOption`、新增 `num_domains / use_source_aware_lut / source_aware_lut_width / prefer_self_gpu`（以及 `mccl_all2all` 选项归 PR-2） | **PR-1 / PR-2** |
+| `vllm/model_executor/layers/fused_moe/prepare_finalize/mccl_all2all.py`（新增） | `+389 / -0` | 去重 Token 级 P2P `MoEPrepareAndFinalizeMcclAll2All`（`pynccl_comm` 跳过 0 分片 + 零同步窗口遥测） | **PR-2 (`vllm-musa`)** |
+| `vllm/model_executor/layers/fused_moe/all2all_utils.py` | `+10 / -0` | 挂载 `make_moe_prepare_and_finalize_mccl_all2all()` | **PR-2 (`vllm-musa`)** |
+| `vllm/model_executor/layers/fused_moe/config.py` | `+11 / -0` | 新增 `use_mccl_all2all_kernels` 属性 | **PR-2 (`vllm-musa`)** |
+| `vllm/model_executor/layers/fused_moe/prepare_finalize/__init__.py` | `+6 / -0` | 导出 `MoEPrepareAndFinalizeMcclAll2All` | **PR-2 (`vllm-musa`)** |
+| `vllm/distributed/device_communicators/cuda_communicator.py` | `+1 / -1` | 将 `"mccl_all2all"` 纳入 `AgRsAll2AllManager` 初始化分支 | **PR-2 (`vllm-musa`)** |
+| `vllm/model_executor/layers/fused_moe/experts/triton_moe.py` | `+6 / -1` | 修复 Bug #10：`_use_s4000_unquant_gemv()` 增加 `if expert_map is not None: return False` | **PR-2 (`vllm-musa`)** |
+| `vllm/utils/nccl.py` | `+13 / -1` | 修复 Bug #8：新增 MUSA 平台 `libmccl.so` 自动探测 | **PR-2 (`vllm-musa`)** |
+
+### 推荐提交节奏
+1. **PR-1（面向 `vllm-project/vllm` 上游，100% 硬件无关）**：
+   - 标题：`[EPLB] Add TopologyAwareEplbPolicy and Zero-Kernel-Change Per-Rank Source-Aware LUT`
+   - 范围：`topology_aware.py`、`eplb_state.py`、`policy/__init__.py`、`config/parallel.py`（仅 EPLB 配置字段）、顺带修正 `policy/abstract.py:32` Docstring，并附上 `tests/test_topo_eplb.py` + `tests/test_source_aware_router.py` + `benchmarks/phase2/test_vllm_patch_integration.py` 对应单测。
+   - 验收卖点：0 行改动 Triton 路由内核，天然支持多 Switch PCIe 与多机 NVLink+IB 拓扑，在 8×S4000 真实 `vllm serve` 中跨 Switch 路由 `-37.2%`、在线重排停顿 `-33.7%`、`C=128` 吞吐 `+5.7%` vs `DefaultEplb`。
+2. **PR-2（面向 `vllm-musa` / 摩尔线程开源生态）**：
+   - 标题：`[MUSA][MoE-EP] Add deduplicated McclAll2All backend, fix S4000 EP GEMV & libmccl discovery, and add Qwen3-30B-A3B E=16..24 tuned configs`
+   - 范围：`mccl_all2all.py` 及后端注册文件、`triton_moe.py`（Bug #10 修复）、`utils/nccl.py`（Bug #8 修复）、以及 [configs/vllm_moe/E={16..24},N=768,device_name=MTT_S4000.json](../configs/vllm_moe/) 9 份 S4000 Triton 调优配置。
+   - 同步向 `torch_musa` 提报 4 份附最小复现脚本的 Issue（Bug #3 `grouped_mm` 0-token 脏梯度、Bug #4 `muBLAS` INT32 溢出、Bug #6 DCP `cudart`/设备名匹配、Bug #7/#9/#11 `RING_LL` 锁定 & Piecewise Graph & Async EPLB 死锁）。

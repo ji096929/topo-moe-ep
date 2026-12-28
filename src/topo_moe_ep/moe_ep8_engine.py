@@ -146,6 +146,10 @@ class DeviceRuntime:
             return torch.cuda.stream(stream)
         return contextlib.nullcontext()
 
+    def record_stream(self, tensor: torch.Tensor, stream: Any) -> None:
+        if stream is not None and self.device_type in ("musa", "cuda"):
+            tensor.record_stream(stream)
+
     def profiler_activities(self) -> list[Any]:
         acts = [torch.profiler.ProfilerActivity.CPU]
         if self.device_type == "musa" and hasattr(torch.profiler.ProfilerActivity, "MUSA"):
@@ -155,13 +159,19 @@ class DeviceRuntime:
         return acts
 
 
-def init_distributed(runtime: DeviceRuntime) -> tuple[int, int, int, torch.device]:
+def init_distributed(
+    runtime: DeviceRuntime,
+    need_cpu_backend: bool = False,
+) -> tuple[int, int, int, torch.device]:
     """Initialize process group if launched under torchrun; else return single-rank CPU/GPU."""
     world_size = int(os.environ.get("WORLD_SIZE", "1"))
     local_rank = int(os.environ.get("LOCAL_RANK", "0"))
     if world_size > 1 and not dist.is_initialized():
         runtime.set_device(local_rank)
-        dist.init_process_group(backend=runtime.backend_name)
+        backend = runtime.backend_name
+        if need_cpu_backend and runtime.device_type in ("musa", "cuda"):
+            backend = f"cpu:gloo,{runtime.device_type}:{runtime.backend_name}"
+        dist.init_process_group(backend=backend)
     rank = dist.get_rank() if dist.is_initialized() else 0
     world = dist.get_world_size() if dist.is_initialized() else 1
     runtime.set_device(local_rank)
@@ -477,7 +487,13 @@ def compute_local_experts(
 
     chosen = backend
     if chosen == "auto":
-        if (not require_grad) and (_vllm_fused_experts is not None) and recv_x.device.type in ("musa", "cuda"):
+        if (
+            recv_x.device.type == "musa"
+            and hasattr(torch, "_grouped_mm")
+            and recv_x.dtype == torch.bfloat16
+        ):
+            chosen = "grouped_mm"
+        elif (not require_grad) and (_vllm_fused_experts is not None) and recv_x.device.type in ("musa", "cuda"):
             chosen = "vllm_fused"
         elif hasattr(torch, "_grouped_mm") and recv_x.device.type in ("musa", "cuda") and recv_x.dtype == torch.bfloat16:
             chosen = "grouped_mm"
@@ -485,6 +501,9 @@ def compute_local_experts(
             chosen = "torch_sorted"
 
     if chosen == "vllm_fused" and (not require_grad) and (_vllm_fused_experts is not None):
+        if recv_x.device.type == "musa" and os.environ.get("VLLM_TUNED_CONFIG_FOLDER"):
+            from vllm.model_executor.layers.fused_moe import fused_moe as _vllm_fm
+            _vllm_fm.use_mp22_fused_moe = False
         ones_w = torch.ones((m_recv, 1), device=recv_x.device, dtype=torch.float32)
         topk_ids_i32 = recv_local_ids.unsqueeze(1).to(torch.int32).contiguous()
         return _vllm_fused_experts(
@@ -979,6 +998,9 @@ class Qwen3MoEEP8Layer(nn.Module):
                 if ev0_pack is not None and comm_stream is not None:
                     comm_stream.wait_event(ev0_pack)
                 w0_cnt = dist.all_to_all_single(recv_counts0, pack0.send_counts, async_op=True)
+                w0_cnt.wait()
+                runtime.record_stream(pack0.send_counts, comm_stream)
+                runtime.record_stream(recv_counts0, comm_stream)
                 if ev0_cnt is not None:
                     ev0_cnt.record(comm_stream)
         else:
@@ -1029,11 +1051,20 @@ class Qwen3MoEEP8Layer(nn.Module):
                     input_split_sizes=send_splits0,
                     async_op=True,
                 )
+                w0_x.wait()
+                w0_id.wait()
+                runtime.record_stream(pack0.packed_x, comm_stream)
+                runtime.record_stream(pack0.packed_local_ids, comm_stream)
+                runtime.record_stream(recv_x0, comm_stream)
+                runtime.record_stream(recv_ids0, comm_stream)
                 if ev0_disp is not None:
                     ev0_disp.record(comm_stream)
                 if ev1_pack is not None and comm_stream is not None:
                     comm_stream.wait_event(ev1_pack)
                 w1_cnt = dist.all_to_all_single(recv_counts1, pack1.send_counts, async_op=True)
+                w1_cnt.wait()
+                runtime.record_stream(pack1.send_counts, comm_stream)
+                runtime.record_stream(recv_counts1, comm_stream)
                 if ev1_cnt is not None:
                     ev1_cnt.record(comm_stream)
         else:
@@ -1080,6 +1111,7 @@ class Qwen3MoEEP8Layer(nn.Module):
                 (total_recv1,), device=mb1.device, dtype=pack1.packed_local_ids.dtype
             )
             combined0 = torch.empty_like(pack0.packed_x)
+            send_exp0 = expert_out0.contiguous()
             with runtime.stream_context(comm_stream):
                 w1_x = dist.all_to_all_single(
                     recv_x1,
@@ -1095,17 +1127,26 @@ class Qwen3MoEEP8Layer(nn.Module):
                     input_split_sizes=send_splits1,
                     async_op=True,
                 )
+                w1_x.wait()
+                w1_id.wait()
+                runtime.record_stream(pack1.packed_x, comm_stream)
+                runtime.record_stream(pack1.packed_local_ids, comm_stream)
+                runtime.record_stream(recv_x1, comm_stream)
+                runtime.record_stream(recv_ids1, comm_stream)
                 if ev1_disp is not None:
                     ev1_disp.record(comm_stream)
                 if ev0_comp is not None and comm_stream is not None:
                     comm_stream.wait_event(ev0_comp)
                 w0_comb = dist.all_to_all_single(
                     combined0,
-                    expert_out0.contiguous(),
+                    send_exp0,
                     output_split_sizes=send_splits0,
                     input_split_sizes=recv_splits0,
                     async_op=True,
                 )
+                w0_comb.wait()
+                runtime.record_stream(send_exp0, comm_stream)
+                runtime.record_stream(combined0, comm_stream)
                 if ev0_comb is not None:
                     ev0_comb.record(comm_stream)
         else:
@@ -1140,16 +1181,20 @@ class Qwen3MoEEP8Layer(nn.Module):
         ev1_comb = runtime.new_event()
         if use_dist:
             combined1 = torch.empty_like(pack1.packed_x)
+            send_exp1 = expert_out1.contiguous()
             with runtime.stream_context(comm_stream):
                 if ev1_comp is not None and comm_stream is not None:
                     comm_stream.wait_event(ev1_comp)
                 w1_comb = dist.all_to_all_single(
                     combined1,
-                    expert_out1.contiguous(),
+                    send_exp1,
                     output_split_sizes=send_splits1,
                     input_split_sizes=recv_splits1,
                     async_op=True,
                 )
+                w1_comb.wait()
+                runtime.record_stream(send_exp1, comm_stream)
+                runtime.record_stream(combined1, comm_stream)
                 if ev1_comb is not None:
                     ev1_comb.record(comm_stream)
         else:
@@ -1210,6 +1255,9 @@ class Qwen3MoEEP8Layer(nn.Module):
                 if ev0_pack is not None and comm_stream is not None:
                     comm_stream.wait_event(ev0_pack)
                 w0_cnt = dist.all_to_all_single(recv_counts0, pack0.send_counts, async_op=True)
+                w0_cnt.wait()
+                runtime.record_stream(pack0.send_counts, comm_stream)
+                runtime.record_stream(recv_counts0, comm_stream)
                 if ev0_cnt is not None:
                     ev0_cnt.record(comm_stream)
         else:
@@ -1236,10 +1284,11 @@ class Qwen3MoEEP8Layer(nn.Module):
             recv_x0_buf = torch.empty((total_recv0, pack0.hidden_size), device=mb0.device, dtype=mb0.dtype)
             recv_ids0 = torch.empty((total_recv0,), device=mb0.device, dtype=pack0.packed_local_ids.dtype)
             recv_counts1 = torch.empty_like(pack1.send_counts)
+            send_x0 = pack0.packed_x.detach().contiguous()
             with runtime.stream_context(comm_stream):
                 w0_x = dist.all_to_all_single(
                     recv_x0_buf,
-                    pack0.packed_x.detach(),
+                    send_x0,
                     output_split_sizes=recv_splits0,
                     input_split_sizes=send_splits0,
                     async_op=True,
@@ -1251,11 +1300,20 @@ class Qwen3MoEEP8Layer(nn.Module):
                     input_split_sizes=send_splits0,
                     async_op=True,
                 )
+                w0_x.wait()
+                w0_id.wait()
+                runtime.record_stream(send_x0, comm_stream)
+                runtime.record_stream(pack0.packed_local_ids, comm_stream)
+                runtime.record_stream(recv_x0_buf, comm_stream)
+                runtime.record_stream(recv_ids0, comm_stream)
                 if ev0_disp is not None:
                     ev0_disp.record(comm_stream)
                 if ev1_pack is not None and comm_stream is not None:
                     comm_stream.wait_event(ev1_pack)
                 w1_cnt = dist.all_to_all_single(recv_counts1, pack1.send_counts, async_op=True)
+                w1_cnt.wait()
+                runtime.record_stream(pack1.send_counts, comm_stream)
+                runtime.record_stream(recv_counts1, comm_stream)
                 if ev1_cnt is not None:
                     ev1_cnt.record(comm_stream)
         else:
@@ -1300,10 +1358,12 @@ class Qwen3MoEEP8Layer(nn.Module):
             recv_x1_buf = torch.empty((total_recv1, pack1.hidden_size), device=mb1.device, dtype=mb1.dtype)
             recv_ids1 = torch.empty((total_recv1,), device=mb1.device, dtype=pack1.packed_local_ids.dtype)
             comb0_buf = torch.empty_like(pack0.packed_x)
+            send_x1 = pack1.packed_x.detach().contiguous()
+            send_exp0 = exp_out0.detach().contiguous()
             with runtime.stream_context(comm_stream):
                 w1_x = dist.all_to_all_single(
                     recv_x1_buf,
-                    pack1.packed_x.detach(),
+                    send_x1,
                     output_split_sizes=recv_splits1,
                     input_split_sizes=send_splits1,
                     async_op=True,
@@ -1315,17 +1375,26 @@ class Qwen3MoEEP8Layer(nn.Module):
                     input_split_sizes=send_splits1,
                     async_op=True,
                 )
+                w1_x.wait()
+                w1_id.wait()
+                runtime.record_stream(send_x1, comm_stream)
+                runtime.record_stream(pack1.packed_local_ids, comm_stream)
+                runtime.record_stream(recv_x1_buf, comm_stream)
+                runtime.record_stream(recv_ids1, comm_stream)
                 if ev1_disp is not None:
                     ev1_disp.record(comm_stream)
                 if ev0_comp is not None and comm_stream is not None:
                     comm_stream.wait_event(ev0_comp)
                 w0_comb = dist.all_to_all_single(
                     comb0_buf,
-                    exp_out0.detach().contiguous(),
+                    send_exp0,
                     output_split_sizes=send_splits0,
                     input_split_sizes=recv_splits0,
                     async_op=True,
                 )
+                w0_comb.wait()
+                runtime.record_stream(send_exp0, comm_stream)
+                runtime.record_stream(comb0_buf, comm_stream)
                 if ev0_comb is not None:
                     ev0_comb.record(comm_stream)
         else:
@@ -1360,16 +1429,20 @@ class Qwen3MoEEP8Layer(nn.Module):
         ev1_comb = runtime.new_event()
         if use_dist:
             comb1_buf = torch.empty_like(pack1.packed_x)
+            send_exp1 = exp_out1.detach().contiguous()
             with runtime.stream_context(comm_stream):
                 if ev1_comp is not None and comm_stream is not None:
                     comm_stream.wait_event(ev1_comp)
                 w1_comb = dist.all_to_all_single(
                     comb1_buf,
-                    exp_out1.detach().contiguous(),
+                    send_exp1,
                     output_split_sizes=send_splits1,
                     input_split_sizes=recv_splits1,
                     async_op=True,
                 )
+                w1_comb.wait()
+                runtime.record_stream(send_exp1, comm_stream)
+                runtime.record_stream(comb1_buf, comm_stream)
                 if ev1_comb is not None:
                     ev1_comb.record(comm_stream)
         else:
@@ -1472,16 +1545,20 @@ class Qwen3MoEEP8Layer(nn.Module):
         ev0_cg = runtime.new_event()
         if use_dist:
             d_exp0 = torch.empty_like(s0.exp_out)
+            send_dc0 = d_comb0.contiguous()
             with runtime.stream_context(comm_stream):
                 if ev0_post is not None and comm_stream is not None:
                     comm_stream.wait_event(ev0_post)
                 w0_cg = dist.all_to_all_single(
                     d_exp0,
-                    d_comb0.contiguous(),
+                    send_dc0,
                     output_split_sizes=s0.recv_splits,
                     input_split_sizes=s0.send_splits,
                     async_op=True,
                 )
+                w0_cg.wait()
+                runtime.record_stream(send_dc0, comm_stream)
+                runtime.record_stream(d_exp0, comm_stream)
                 if ev0_cg is not None:
                     ev0_cg.record(comm_stream)
         else:
@@ -1502,16 +1579,20 @@ class Qwen3MoEEP8Layer(nn.Module):
         ev1_cg = runtime.new_event()
         if use_dist:
             d_exp1 = torch.empty_like(s1.exp_out)
+            send_dc1 = d_comb1.contiguous()
             with runtime.stream_context(comm_stream):
                 if ev1_post is not None and comm_stream is not None:
                     comm_stream.wait_event(ev1_post)
                 w1_cg = dist.all_to_all_single(
                     d_exp1,
-                    d_comb1.contiguous(),
+                    send_dc1,
                     output_split_sizes=s1.recv_splits,
                     input_split_sizes=s1.send_splits,
                     async_op=True,
                 )
+                w1_cg.wait()
+                runtime.record_stream(send_dc1, comm_stream)
+                runtime.record_stream(d_exp1, comm_stream)
                 if ev1_cg is not None:
                     ev1_cg.record(comm_stream)
         else:
@@ -1535,16 +1616,20 @@ class Qwen3MoEEP8Layer(nn.Module):
         ev0_dg = runtime.new_event()
         if use_dist:
             d_pack0 = torch.empty_like(s0.packed_x)
+            send_dr0 = d_recv0.contiguous()
             with runtime.stream_context(comm_stream):
                 if ev0_eb is not None and comm_stream is not None:
                     comm_stream.wait_event(ev0_eb)
                 w0_dg = dist.all_to_all_single(
                     d_pack0,
-                    d_recv0.contiguous(),
+                    send_dr0,
                     output_split_sizes=s0.send_splits,
                     input_split_sizes=s0.recv_splits,
                     async_op=True,
                 )
+                w0_dg.wait()
+                runtime.record_stream(send_dr0, comm_stream)
+                runtime.record_stream(d_pack0, comm_stream)
                 if ev0_dg is not None:
                     ev0_dg.record(comm_stream)
         else:
@@ -1568,16 +1653,20 @@ class Qwen3MoEEP8Layer(nn.Module):
         ev1_dg = runtime.new_event()
         if use_dist:
             d_pack1 = torch.empty_like(s1.packed_x)
+            send_dr1 = d_recv1.contiguous()
             with runtime.stream_context(comm_stream):
                 if ev1_eb is not None and comm_stream is not None:
                     comm_stream.wait_event(ev1_eb)
                 w1_dg = dist.all_to_all_single(
                     d_pack1,
-                    d_recv1.contiguous(),
+                    send_dr1,
                     output_split_sizes=s1.send_splits,
                     input_split_sizes=s1.recv_splits,
                     async_op=True,
                 )
+                w1_dg.wait()
+                runtime.record_stream(send_dr1, comm_stream)
+                runtime.record_stream(d_pack1, comm_stream)
                 if ev1_dg is not None:
                     ev1_dg.record(comm_stream)
         else:
@@ -1823,6 +1912,10 @@ class MoEEP8Engine:
                 routing_table=table,
                 use_vllm_lut=use_vllm_lut,
             )
+        if self.runtime.device_type == "musa" and hasattr(torch, "musa"):
+            torch.musa.empty_cache()
+        elif self.runtime.device_type == "cuda":
+            torch.cuda.empty_cache()
         return mapper
 
     def embed(self, input_ids: torch.Tensor) -> torch.Tensor:
@@ -1891,6 +1984,7 @@ class MoEEP8Engine:
         target: torch.Tensor,
         optimizer: torch.optim.Optimizer,
         use_tbo: bool = False,
+        step_optimizer: bool = True,
     ) -> float:
         """Run one differentiable forward + backward + AdamW step (Sync or TBO).
 
@@ -1924,7 +2018,8 @@ class MoEEP8Engine:
             out = self.final_norm(x)
             loss = F.mse_loss(out.float(), target.float())
             loss.backward()
-            optimizer.step()
+            if step_optimizer:
+                optimizer.step()
             return float(loss.detach().item())
 
         # True Two-Batch Overlap forward + backward across all layers on comm_stream vs compute_stream
@@ -1966,7 +2061,8 @@ class MoEEP8Engine:
                 comm_stream=self.comm_stream,
             )
 
-        optimizer.step()
+        if step_optimizer:
+            optimizer.step()
         return float(total_loss.detach().item())
 
 
@@ -2014,15 +2110,23 @@ def export_kineto_trace_and_maybe_exit(
     rank: int,
     active_steps: int = 2,
     safe_exit: bool = True,
+    exact_gz_path: str | None = None,
 ) -> str | None:
     """Capture 2-3 steady-state steps into gzipped Perfetto trace and safely exit.
 
     Uses ``os._exit(0)`` after flush + barrier when ``safe_exit=True`` to bypass
     the known ``torch_musa`` Kineto profiler teardown hang bug.
     """
-    os.makedirs(trace_dir, exist_ok=True)
-    raw_path = os.path.join(trace_dir, f"{tag}_rank{rank}.trace.json")
-    gz_path = raw_path + ".gz"
+    if exact_gz_path is not None:
+        out_parent = os.path.dirname(exact_gz_path)
+        if out_parent:
+            os.makedirs(out_parent, exist_ok=True)
+        gz_path = exact_gz_path
+        raw_path = gz_path[:-3] if gz_path.endswith(".gz") else gz_path + ".raw.json"
+    else:
+        os.makedirs(trace_dir, exist_ok=True)
+        raw_path = os.path.join(trace_dir, f"{tag}_rank{rank}.trace.json")
+        gz_path = raw_path + ".gz"
 
     runtime.synchronize()
     if dist.is_initialized():

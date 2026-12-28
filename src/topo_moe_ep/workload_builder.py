@@ -54,6 +54,50 @@ DOMAIN_CORPORA: dict[str, list[str]] = {
             "        work0 = dist.all_to_all_single(out0, packed0, async_op=True)\n"
             "    return work0\n"
         ),
+        (
+            "struct RingBuffer {\n"
+            "    std::vector<uint8_t*> slots;\n"
+            "    std::atomic<size_t> head{0}, tail{0};\n"
+            "    bool try_push(const uint8_t* src, size_t nbytes) {\n"
+            "        size_t next = (head.load(std::memory_order_relaxed) + 1) % slots.size();\n"
+            "        if (next == tail.load(std::memory_order_acquire)) return false;\n"
+            "        std::memcpy(slots[head], src, nbytes);\n"
+            "        head.store(next, std::memory_order_release);\n"
+            "        return true;\n"
+            "    }\n"
+            "};\n"
+        ),
+        (
+            "def hungarian_slot_alignment(old_map: np.ndarray, new_bags: list[list[int]]) -> np.ndarray:\n"
+            "    n_ranks = len(new_bags)\n"
+            "    cost = np.zeros((n_ranks, n_ranks), dtype=np.int64)\n"
+            "    for r_old in range(n_ranks):\n"
+            "        old_set = Counter(old_map[r_old].tolist())\n"
+            "        for r_new in range(n_ranks):\n"
+            "            cost[r_old, r_new] = -sum((old_set & Counter(new_bags[r_new])).values())\n"
+            "    row_ind, col_ind = linear_sum_assignment(cost)\n"
+            "    return np.asarray([new_bags[col_ind[r]] for r in row_ind], dtype=np.int64)\n"
+        ),
+        (
+            "SELECT s.cluster_id, e.layer_idx, PERCENTILE_CONT(0.99) WITHIN GROUP (ORDER BY e.latency_ms) AS p99_ms,\n"
+            "       SUM(e.cross_switch_bytes) / NULLIF(SUM(e.total_bytes), 0) AS cross_ratio\n"
+            "FROM moe_telemetry_events e\n"
+            "JOIN gpu_topology_snapshots s ON e.node_id = s.node_id\n"
+            "WHERE e.recorded_at >= NOW() - INTERVAL '6 hours' AND e.world_size = 8\n"
+            "GROUP BY s.cluster_id, e.layer_idx\n"
+            "HAVING COUNT(*) > 1000 ORDER BY p99_ms DESC LIMIT 20;\n"
+        ),
+        (
+            "impl<T: Copy + Send> ShardedArena<T> {\n"
+            "    pub fn scatter_write(&mut self, indices: &[usize], values: &[T]) -> Result<usize, ArenaErr> {\n"
+            "        if indices.len() != values.len() { return Err(ArenaErr::LengthMismatch); }\n"
+            "        for (&idx, &val) in indices.iter().zip(values.iter()) {\n"
+            "            *self.buf.get_mut(idx).ok_or(ArenaErr::OutOfBounds(idx))? = val;\n"
+            "        }\n"
+            "        Ok(indices.len())\n"
+            "    }\n"
+            "}\n"
+        ),
     ],
     "math": [
         (
@@ -80,6 +124,35 @@ DOMAIN_CORPORA: dict[str, list[str]] = {
             "Reducing gamma below B_inter / (B_intra + B_inter) shifts the bottleneck back "
             "to the fast intra-switch fabric."
         ),
+        (
+            "Let A in R^{m x n} have singular value decomposition A = U Sigma V^T with singular "
+            "values sigma_1 >= sigma_2 >= ... >= sigma_r > 0. By the Eckart-Young-Mirsky theorem, "
+            "the best rank-k approximation in both spectral norm and Frobenius norm is A_k = sum_{i=1}^k "
+            "sigma_i u_i v_i^T, achieving ||A - A_k||_F^2 = sum_{i=k+1}^r sigma_i^2. When randomized "
+            "subspace iteration with oversampling p and power q is applied, the expected approximation "
+            "error decays geometrically with (sigma_{k+1} / sigma_k)^{2q}."
+        ),
+        (
+            "Suppose X_1, ..., X_n are independent random variables taking values in [a_i, b_i] with "
+            "sum S_n = sum_{i=1}^n X_i. Hoeffding's inequality bounds the upper tail probability by "
+            "P(S_n - E[S_n] >= t) <= exp(-2 t^2 / sum_{i=1}^n (b_i - a_i)^2). For heavy-tailed router "
+            "loads with variance V_n, Bernstein's inequality tightens the exponent to "
+            "-t^2 / (2 V_n + (2/3) M t), explaining why batch-size scaling suppresses burst stragglers."
+        ),
+        (
+            "Consider the discrete-time Markov chain on finite state space S with irreducible aperiodic "
+            "transition matrix P and stationary distribution pi satisfying pi P = pi. If P is reversible "
+            "with respect to pi, the spectral gap gamma = 1 - lambda_2 governs the mixing time "
+            "t_mix(epsilon) <= (1 / gamma) * log(1 / (epsilon * pi_min)). Perturbing the transition "
+            "kernel by Delta induces a stationary shift bounded by ||pi' - pi||_1 <= kappa(P) ||Delta||_inf."
+        ),
+        (
+            "Given a bipartite graph G = (U, V, E) with non-negative edge weights w(u, v), the maximum "
+            "weight perfect matching problem can be formulated as the linear program max sum w(u,v) x_{u,v} "
+            "subject to sum_v x_{u,v} = 1, sum_u x_{u,v} = 1, x_{u,v} >= 0. Because the incidence matrix "
+            "of a bipartite graph is totally unimodular, every extreme point of the Birkhoff polytope is "
+            "integral, guaranteeing exact integer optima via the primal-dual Kuhn-Munkres algorithm in O(n^3)."
+        ),
     ],
     "zh": [
         (
@@ -99,6 +172,33 @@ DOMAIN_CORPORA: dict[str, list[str]] = {
             "面向千亿级以下稠密模型与稀疏混合专家模型的训练系统验证，不仅需要关注单步吞吐和显存"
             "占用，还必须严格核验异步检查点（Async DCP）在启用钉住内存与共享内存暂存后的前台"
             "停顿缩减幅度，以及断点续训连续十步损失曲线与无中断基线的逐点数值对齐情况。"
+        ),
+        (
+            "近年来，国内人工智能算力基础设施在国产全功能 GPU 与高速片间互联领域持续演进。"
+            "在大规模预训练与高并发在线推理部署中，除了关注单卡浮点峰值算力与显存带宽利用率之外，"
+            "系统软件栈对非对称拓扑、集合通信通道调度以及异构主机内存管理路径的精细适配同样决定"
+            "着集群端到端有效算力。只有打通底层驱动、通信库与上层推理框架之间的协同瓶颈，才能释放"
+            "硬件集群的真实吞吐潜力。"
+        ),
+        (
+            "在量化金融高频交易与宏观风险评估场景中，机构通常需要同时处理结构化盘口数据、财报"
+            "公告长文本以及产业链上下游知识图谱。当大语言模型被引入多模态投研流水线后，不同时段"
+            "的请求分布呈现显著的潮汐效应与领域漂移：早盘开盘阶段以短上下文行情摘要和合规代码校验"
+            "为主，午后与收盘后则集中涌现万字级研报深度归纳与跨期对比分析，这对专家并行的动态负载"
+            "均衡提出了严苛的在线迁移成本约束。"
+        ),
+        (
+            "从临床医学影像辅助诊断到基因组学序列变异注释，生物医药研究正加速向多组学联合建模"
+            "转型。真实医院信息系统中的电子病历包含大量非标准缩写、中文主诉描述与检验指标表格，"
+            "模型在推理阶段不仅要保证医学实体的精确召回与逻辑可追溯性，还必须在严格的数据本地化"
+            "与低延迟响应要求下稳定运行，避免长尾延迟拖垮整个急诊分诊系统的吞吐。"
+        ),
+        (
+            "北宋中叶以来，江南运河沿线的市镇经济与手工业分工迅速细化，水陆转运节点逐渐演化为"
+            "区域性商品集散中心。地方志与碑刻史料记载，丝织、陶瓷与漕粮贸易不仅塑造了跨府县的商帮"
+            "网络，也推动了仓储记账、契约公证与水运调度制度的演进。透过这些制度变迁可以清晰看到，"
+            "基础设施的局部瓶颈往往会催生绕行路径与就近囤储机制，这与现代分布式系统的拓扑优化颇有"
+            "异曲同工之处。"
         ),
     ],
     "en": [
@@ -124,6 +224,34 @@ DOMAIN_CORPORA: dict[str, list[str]] = {
             "collectives stay confined within each fast 4-GPU PCIe switch island, while only the "
             "outer gradient AllReduce traverses the slower inter-switch link once per step."
         ),
+        (
+            "Across continental power grids integrating high shares of utility-scale solar and offshore "
+            "wind generation, transmission congestion between generation corridors and coastal load centers "
+            "increasingly dictates wholesale electricity prices. Grid operators combine dynamic line rating, "
+            "battery energy storage co-located at constrained substations, and security-constrained economic "
+            "dispatch to curtail renewable spillage while preserving N-1 contingency reliability."
+        ),
+        (
+            "Recent advances in cryo-electron microscopy and generative protein structure modeling have "
+            "transformed rational enzyme engineering. Rather than screening millions of random point "
+            "mutations blindly, computational biochemists now map conformational ensembles around active "
+            "sites, identify epistatic residue pairs that stabilize transition states, and synthesize "
+            "focused combinatorial libraries that achieve tenfold catalytic turnover improvements in weeks."
+        ),
+        (
+            "In macroeconomics and international trade, supply-chain resilience depends critically on "
+            "network topology rather than aggregate inventory ratios alone. Empirical studies of maritime "
+            "shipping disruptions demonstrate that single-sourced intermediate components located at high-"
+            "centrality chokepoints amplify regional shocks across downstream manufacturing sectors, "
+            "whereas selective dual-sourcing of bottleneck inputs captures most of the risk reduction."
+        ),
+        (
+            "Observational cosmology combines galaxy redshift surveys, weak gravitational lensing maps, "
+            "and cosmic microwave background anisotropies to constrain the expansion history of the "
+            "universe. Controlling photometric calibration drift and baryonic feedback systematics across "
+            "billions of faint galaxies requires end-to-end forward simulations calibrated against "
+            "spectroscopic subsamples and multi-wavelength deep fields."
+        ),
     ],
 }
 
@@ -146,8 +274,10 @@ def build_mixed_domain_texts(
     for i in range(num_samples):
         dom = str(domains[int(rng.choice(len(domains), p=probs))])
         pool = DOMAIN_CORPORA[dom]
-        # Concatenate 2-3 passages so tokenized sequences easily fill 256-1024 tokens
-        parts = [pool[(i + j) % len(pool)] for j in range(3)]
+        # Sample a varied combination of passages so sequences fill 512-1024 tokens with rich diversity
+        n_pick = min(len(pool), 5)
+        chosen_idxs = rng.choice(len(pool), size=n_pick, replace=False)
+        parts = [pool[int(idx)] for idx in chosen_idxs]
         texts.append("\n\n".join(parts))
         labels.append(dom)
     return texts, labels

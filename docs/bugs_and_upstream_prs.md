@@ -1,6 +1,6 @@
-# 8×MTT S4000 真机实测定位的 12 个底层缺陷与上游开源 PR/Issue 清单
+# 8×MTT S4000 真机实测定位的 15 个底层缺陷与上游开源 PR/Issue 清单
 
-本文档系统汇总在单机 8×摩尔线程 MTT S4000（`mp_22` 架构、驱动 `5.2.0-server`、`torch_musa 2.11.0.post1`、`MCCL 2.11.4`、`vllm 0.29.1.dev0.musa`、`PyTorch 2.11`）Phase 1 底层评测与 Phase 2 真实 `vLLM 0.29.1` 8 卡高并发在线 Serving 改造全过程中定位并实证的 **12 项真实底层缺陷与开源贡献素材**（Phase 1 底层栈 7 项 + Phase 2 `vllm-musa 0.29.1` 5 项）。每条均附现象、根因分析、源码文件与行号、对应离线日志证据及修复补丁/规避方案，文末附 [patches/vllm_029_topo_eplb.patch](../patches/vllm_029_topo_eplb.patch) 的上游 PR-1 / PR-2 拆分提交指南。
+本文档系统汇总在单机 8×摩尔线程 MTT S4000（`mp_22` 架构、驱动 `5.2.0-server`、`torch_musa 2.11.0.post1`、`MCCL 2.11.4`、`vllm 0.29.1.dev0.musa`、`PyTorch 2.11`）Phase 1 底层评测、Phase 2 真实 `vLLM 0.29.1` 8 卡高并发在线 Serving 改造与 Phase 4 原生 V1 CPU KV Offload / 跨架构 / 活体 `vLLM` 训推双引擎实测全过程中定位并实证的 **15 项真实底层缺陷与开源贡献素材**（Phase 1 底层栈 7 项 + Phase 2 `vllm-musa 0.29.1` 5 项 + Phase 4 V1/MUSA 内核栈 3 项）。每条均附现象、根因分析、源码文件与行号、对应离线日志证据及修复补丁/规避方案，文末附 [patches/vllm_029_topo_eplb.patch](../patches/vllm_029_topo_eplb.patch) 与 [patches/vllm_029_musa_kv_offload_musart.patch](../patches/vllm_029_musa_kv_offload_musart.patch) 的上游 PR 拆分提交指南。
 
 ---
 
@@ -20,6 +20,9 @@
 | **10** | **`vllm-musa 0.29.1`** (`triton_moe.py`) | **小 Batch `fused_moe_gemv` 忽略 `expert_map`** | `M ≤ 16` 解码路由至 S4000 GEMV，未初始化远端 EP 槽位，导致 EP=8 输出乱码/数值损坏 | [vllm_029_topo_eplb.patch](../patches/vllm_029_topo_eplb.patch) / 离线日志 `vllm_stock_no_eplb_eager.log` |
 | **11** | **`vllm-musa 0.29.1`** (`eplb_state.py` + 异步调度) | **MUSA 设备索引缺失 + Async EPLB 死锁** | `device.type == "cuda"` 漏判 MUSA；开启 `use_async=True` 在 `C=64/128` 对 Default 与 Topo 均必发跨进程死锁 | [vllm_029_topo_eplb.patch](../patches/vllm_029_topo_eplb.patch) / 离线日志 `vllm_bench_*_async_deadlock.log` |
 | **12** | **`vllm-musa 0.29.1` + `MCCL 2.11.4`** | **`ProcessGroupMCCL` 0 分片污染引发延迟崩溃** | MoE 动态 `AlltoAll` 触发 `ProcessGroupMCCL.cpp:4898 invalid argument`，继而在 `workspace.py` 爆 `MUSA error: operation not permitted` | [vllm_029_topo_eplb.patch](../patches/vllm_029_topo_eplb.patch) / 离线日志 `vllm_topo_mccl_a2a_test.log` |
+| **13** | **`vllm-musa 0.29.1`** (`v1/kv_offload/cpu/`) | **V1 CPU KV Offload 硬编码 `torch.cuda.cudart()`** | 启动 `--kv-offloading-backend native` 必崩（`exit 1`, `AttributeError: torch_musa has no cudart`）；2 行补丁改调 `musart` 后解锁 **`4.99×`** 复访 TTFT | [vllm_029_musa_kv_offload_musart.patch](../patches/vllm_029_musa_kv_offload_musart.patch) / [10b_vllm_kv_offload_patched.csv](../results/s4000_8gpu/phase4_boundary_kv/10b_vllm_kv_offload_patched.csv) |
+| **14** | **`vllm-musa 0.29.1`** (`flash_attn/vllm_interface.py`) | **`mp_22` MLA 路径忽略 `return_softmax_lse`** | 导致 `DeepSeek-V2-Lite` MLA 在 `mp_22` 无法正常返回 LSE 合并多块注意力，跨架构实验需选用标准 GQA-MoE（`ERNIE-4.5-21B-A3B-PT`） | Phase 4 跨架构预检实证 / [09_bench_ernie45_cross_arch.py](../benchmarks/09_bench_ernie45_cross_arch.py) |
+| **15** | **`vllm-musa 0.29.1`** (`flash_attn/vllm_interface.py`) | **默认 `block_size=16` 触发 `16%32!=0` 静默回退 Python 循环** | `mp_22` C++ `mp22_flash_attn_varlen_func` 仅支持 `page_size ∈ {32, 64}`；显式设 `block_size=32` 恢复原生 C++ 核获 **`18.5×–42×`** 加速 | 活体双引擎实证（`disagg-grpo-sys` `dual_engine.py:372`） |
 
 ---
 
@@ -192,6 +195,41 @@
 
 ---
 
+## 13. `vLLM-MUSA 0.29.1`：V1 原生 CPU KV Offload 硬编码 `torch.cuda.cudart()` 启动必崩（2 行 `musart` 修复）
+
+- **现象**：在 8×MTT S4000 上启动真实 `vLLM 0.29.1.musa` V1 原生 CPU KV Offload（`--enable-prefix-caching --kv-offloading-size 48 --kv-offloading-backend native`）时，`EngineCore` 在初始化锁页共享内存池阶段直接崩溃退出（`exit code 1`）：
+  `AttributeError: module 'torch_musa' has no attribute 'cudart'. Did you mean: 'musart'?`
+- **源码根因**（精准定位两处成对硬编码）：
+  1. `vllm/v1/kv_offload/cpu/gpu_worker.py:206`（`pin_mmap_region`）：直接调用 `torch.cuda.cudart().cudaHostRegister(base_ptr, region.total_size_bytes, 0)`；
+  2. `vllm/v1/kv_offload/cpu/shared_offload_region.py:314`（销毁清理路径）：在 `current_platform.is_cuda_alike()` 分支下直接调用 `torch.cuda.cudart().cudaHostUnregister(base_ptr)`。
+- **对应离线日志**：
+  - 崩溃取证：`phase4_results/logs/vllm_10b_vllm_native_cpu_kv_offload.log`（L103–159）及 `results/s4000_8gpu/phase4_boundary_kv/10b_vllm_kv_offload_stock_unpatched.json`；
+  - 修复验证：`phase4_results/logs/vllm_10b_vllm_native_cpu_kv_offload_patched.log` 及 `results/s4000_8gpu/phase4_boundary_kv/10b_vllm_kv_offload_patched.csv`。
+- **修复补丁**（已归档至 [patches/vllm_029_musa_kv_offload_musart.patch](../patches/vllm_029_musa_kv_offload_musart.patch)，共 2 处条件分支）：
+  ```python
+  if hasattr(torch, 'musa') and hasattr(torch.musa, 'musart'):
+      result = torch.musa.musart().musaHostRegister(base_ptr, region.total_size_bytes, 0)
+  else:
+      result = torch.cuda.cudart().cudaHostRegister(base_ptr, region.total_size_bytes, 0)
+  ```
+  （`shared_offload_region.py:314` 对应改调 `musaHostUnregister`）。打入补丁后，`Qwen3-8B` 24 会话×3 轮（`6144` 前缀、`3.86×` L1 超售）72/72 请求零错通过，复访 TTFT P50 由强基线 `2872.21 ms` 暴降至 **`575.68 ms`（`4.99× / -80.0%`）**，Prometheus `external_prefix_cache_hit_rate = 63.86%` 逼近 `64.00%` 理论上界。
+
+---
+
+## 14. `vLLM-MUSA 0.29.1`：`mp_22` MLA 路径 `flash_attn/vllm_interface.py` 忽略 `return_softmax_lse`
+
+- **现象**：在 MTT S4000（`mp_22` 架构）上尝试加载采用 Multi-Head Latent Attention（MLA）的 `DeepSeek-V2-Lite` 作为跨架构 MoE 对照模型时，MLA 后端依赖底层 FlashAttention 接口返回 `softmax_lse`（Log-Sum-Exp 归一化因子）以执行多段 KV 合并，而 `vllm-musa` 封装的 `mp_22` `flash_attn/vllm_interface.py` 忽略了 `return_softmax_lse` 参数，导致 MLA 路径无法在 `mp_22` 上正确输出归一化状态。
+- **工程影响与规避**：阻塞了 `mp_22` 上 MLA 系 MoE 的开箱运行；因此 Phase 4 跨架构 MoE 验证选用原生支持标准 GQA（20Q/4KV）且具备 **64 路由 + 2 常驻共享专家 + Top-6 + `e_score_correction_bias`** 差异化结构的 `ERNIE-4.5-21B-A3B-PT`，并建议向 `vllm-musa` 上游提报补齐 `mp22_flash_attn_varlen_func(..., return_softmax_lse=True)` 返回值支持。
+
+---
+
+## 15. `vLLM-MUSA 0.29.1`：默认 `block_size=16` 触发 `16 % 32 != 0` 静默回退纯 Python 循环
+
+- **现象**：在 MTT S4000（`mp_22` 架构）上通过 Python API 启动 `vLLM`（如 `LLM(model=...)` 未显式指定 `block_size`）时，PagedAttention 默认使用 `block_size=16`。由于 `mp_22` 原生 C++ `mp22_flash_attn_varlen_func` 仅支持 `page_size in (32, 64)`，触发 `16 % 32 != 0` 约束异常后，`flash_attn/vllm_interface.py` 捕获异常并**静默回退到纯 Python 逐序列循环注意力实现**，无显式崩溃但推理吞吐暴跌 **`18.5×–42×`**。
+- **工程修复与实测效果**：在 `vLLM` 初始化阶段显式传入 **`block_size=32`**（实装于配套仓库 `disagg-grpo-sys/src/disagg_grpo/dual_engine.py:372`），立刻恢复原生 C++ `mp22_flash_attn_varlen_func` 核函数，推动 8 卡活体 `vLLM V1` Rollout 聚合吞吐跃升至 **`584.1–732.8 tok/s`**（较 Phase-3 原生 PyTorch Rollout 提速 **`2.07×–2.64×`**）。建议 `vllm-musa` 在 `MusaPlatform` 默认将 `block_size` 下限对齐至 `32` 并对回退纯 Python 路径输出显式告警。
+
+---
+
 ## `patches/vllm_029_topo_eplb.patch` 上游 PR 拆分提交指南
 
 完整 8 卡实测通过的标准补丁归档于 [patches/vllm_029_topo_eplb.patch](../patches/vllm_029_topo_eplb.patch)（共 **1,582 行**，涉及 **11 个文件**，其中 `base_router.py` Triton Kernel **0 行改动**）。为最大化上游合入成功率，建议按职责拆分为 **2 个独立 PR** 提交：
@@ -218,6 +256,6 @@
    - 范围：`topology_aware.py`、`eplb_state.py`、`policy/__init__.py`、`config/parallel.py`（仅 EPLB 配置字段）、顺带修正 `policy/abstract.py:32` Docstring，并附上 `tests/test_topo_eplb.py` + `tests/test_source_aware_router.py` + `benchmarks/phase2/test_vllm_patch_integration.py` 对应单测。
    - 验收卖点：0 行改动 Triton 路由内核，天然支持多 Switch PCIe 与多机 NVLink+IB 拓扑，在 8×S4000 真实 `vllm serve` 中跨 Switch 路由 `-37.2%`、在线重排停顿 `-33.7%`、`C=128` 吞吐 `+5.7%` vs `DefaultEplb`。
 2. **PR-2（面向 `vllm-musa` / 摩尔线程开源生态）**：
-   - 标题：`[MUSA][MoE-EP] Add deduplicated McclAll2All backend, fix S4000 EP GEMV & libmccl discovery, and add Qwen3-30B-A3B E=16..24 tuned configs`
-   - 范围：`mccl_all2all.py` 及后端注册文件、`triton_moe.py`（Bug #10 修复）、`utils/nccl.py`（Bug #8 修复）、以及 [configs/vllm_moe/E={16..24},N=768,device_name=MTT_S4000.json](../configs/vllm_moe/) 9 份 S4000 Triton 调优配置。
-   - 同步向 `torch_musa` 提报 4 份附最小复现脚本的 Issue（Bug #3 `grouped_mm` 0-token 脏梯度、Bug #4 `muBLAS` INT32 溢出、Bug #6 DCP `cudart`/设备名匹配、Bug #7/#9/#11 `RING_LL` 锁定 & Piecewise Graph & Async EPLB 死锁）。
+   - 标题：`[MUSA][MoE-EP] Add deduplicated McclAll2All backend, fix S4000 EP GEMV & libmccl discovery, and add Qwen3-30B-A3B & ERNIE-4.5 tuned configs`
+   - 范围：`mccl_all2all.py` 及后端注册文件、`triton_moe.py`（Bug #10 修复）、`utils/nccl.py`（Bug #8 修复）、以及 [configs/vllm_moe/](../configs/vllm_moe/) 11 份 `Qwen3-30B-A3B`（含 `E=16..24,N=768` 与 `E=128,N=96/192`）+ [configs/vllm_moe_ernie45/](../configs/vllm_moe_ernie45/) 2 份 `ERNIE-4.5`（`E=8/10,N=1536`）共 13 份 S4000 Triton 调优配置。
+   - **PR-3（极简高合并率补丁 → `vllm-project/vllm` / `vllm-musa`）**：独立提交 [patches/vllm_029_musa_kv_offload_musart.patch](../patches/vllm_029_musa_kv_offload_musart.patch)（Bug #13，2 处 `cudart → musart` 兼容分支，解锁 `4.99×` 复访 TTFT），并同步向 `vllm-musa` 提报 Bug #14（MLA `return_softmax_lse`）与 Bug #15（`MusaPlatform` 默认 `block_size=32` 防静默 Python 回退）Issue；向 `torch_musa` 提报 4 份附最小复现脚本的 Issue（Bug #3 `grouped_mm` 0-token 脏梯度、Bug #4 `muBLAS` INT32 溢出、Bug #6 DCP `cudart`/设备名匹配、Bug #7/#9/#11 `RING_LL` 锁定 & Piecewise Graph & Async EPLB 死锁）。

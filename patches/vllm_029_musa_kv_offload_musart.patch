@@ -1,0 +1,28 @@
+--- /usr/local/lib/python3.10/dist-packages/vllm/v1/kv_offload/cpu/gpu_worker.py.orig_bak	2026-09-20 11:26:06.000000000 +0800
++++ /usr/local/lib/python3.10/dist-packages/vllm/v1/kv_offload/cpu/gpu_worker.py	2026-12-30 18:13:18.025041271 +0800
+@@ -203,7 +203,10 @@
+     rank = region.rank
+ 
+     base_ptr = region._base.data_ptr()
+-    result = torch.cuda.cudart().cudaHostRegister(base_ptr, region.total_size_bytes, 0)
++    if hasattr(torch, 'musa') and hasattr(torch.musa, 'musart'):
++        result = torch.musa.musart().musaHostRegister(base_ptr, region.total_size_bytes, 0)
++    else:
++        result = torch.cuda.cudart().cudaHostRegister(base_ptr, region.total_size_bytes, 0)
+     if result.value != 0:
+         logger.warning(
+             "cudaHostRegister failed for rank=%d (code=%d) — "
+--- /usr/local/lib/python3.10/dist-packages/vllm/v1/kv_offload/cpu/shared_offload_region.py.orig_bak	2026-09-20 11:26:06.000000000 +0800
++++ /usr/local/lib/python3.10/dist-packages/vllm/v1/kv_offload/cpu/shared_offload_region.py	2026-12-30 18:13:18.025041271 +0800
+@@ -311,7 +311,10 @@
+         if self.is_pinned and self._base is not None:
+             if current_platform.is_cuda_alike():
+                 base_ptr = self._base.data_ptr()
+-                result = torch.cuda.cudart().cudaHostUnregister(base_ptr)
++                if hasattr(torch, 'musa') and hasattr(torch.musa, 'musart'):
++                    result = torch.musa.musart().musaHostUnregister(base_ptr)
++                else:
++                    result = torch.cuda.cudart().cudaHostUnregister(base_ptr)
+                 if result.value != 0:
+                     logger.warning(
+                         "cudaHostUnregister failed for rank=%d (code=%d)",

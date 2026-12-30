@@ -1,0 +1,1013 @@
+{
+  "meta": {
+    "mock_smoke": false,
+    "model_path": "/dev/shm/models/ERNIE-4.5-21B-A3B-PT",
+    "served_model": "ERNIE-4.5-21B-A3B-PT",
+    "variants": [
+      "vllm_stock_agrs",
+      "vllm_mccl_no_eplb",
+      "vllm_mccl_default_eplb",
+      "vllm_mccl_topo_eplb"
+    ],
+    "concurrency_plan": [
+      {
+        "concurrency": 16,
+        "num_prompts": 32
+      },
+      {
+        "concurrency": 64,
+        "num_prompts": 64
+      },
+      {
+        "concurrency": 128,
+        "num_prompts": 128
+      }
+    ],
+    "in_tokens": 1024,
+    "out_tokens": 128,
+    "eplb_window_size": 512,
+    "eplb_step_interval": 192,
+    "num_redundant_experts": 16,
+    "gpu_memory_utilization": 0.72,
+    "mccl_env": {
+      "MCCL_BUFFSIZE": "8388608",
+      "MCCL_MIN_NCHANNELS": "28",
+      "MCCL_MAX_NCHANNELS": "28"
+    },
+    "kernel_config_parity_verified": true,
+    "kernel_config_modes_seen": [
+      "matched_tuned_triton_configs"
+    ],
+    "seed": 2026,
+    "csv_path": "/root/autodl-tmp/phase4_project/csv/phase4_ernie45/09_ernie45_cross_arch.csv"
+  },
+  "cross_arch_comparison": {
+    "ernie45_21b_a3b": {
+      "model_name": "ERNIE-4.5-21B-A3B-PT",
+      "total_layers": 28,
+      "moe_layers": 27,
+      "dense_layers": 1,
+      "hidden_size": 2560,
+      "routed_experts": 64,
+      "shared_experts": 2,
+      "top_k_routed": 6,
+      "gqa_q_heads": 20,
+      "gqa_kv_heads": 4,
+      "head_dim": 128,
+      "moe_intermediate_size": 1536,
+      "router_mechanism": "aux_loss_free_e_score_correction_bias",
+      "trust_remote_code": false,
+      "ep_size": 8,
+      "num_redundant_experts": 16,
+      "total_active_experts_per_token": 8,
+      "routed_expert_compute_share": 0.75,
+      "shared_expert_compute_dilution_pct": 25.0,
+      "moe_layer_fraction": 0.9643,
+      "redundancy_ratio_pct": 25.0,
+      "physical_experts_per_gpu_no_eplb": 8.0,
+      "physical_experts_per_gpu_with_eplb": 10.0,
+      "max_unique_remote_ranks_per_token": 6,
+      "gqa_q_to_kv_ratio": 5.0
+    },
+    "qwen3_30b_a3b_reference": {
+      "model_name": "Qwen3-30B-A3B",
+      "total_layers": 48,
+      "moe_layers": 48,
+      "dense_layers": 0,
+      "routed_experts": 128,
+      "shared_experts": 0,
+      "top_k_routed": 8,
+      "gqa_q_heads": 32,
+      "gqa_kv_heads": 4,
+      "head_dim": 128,
+      "moe_intermediate_size": 768,
+      "router_mechanism": "softmax_top8",
+      "trust_remote_code": false,
+      "ep_size": 8,
+      "num_redundant_experts": 32,
+      "total_active_experts_per_token": 8,
+      "routed_expert_compute_share": 1.0,
+      "shared_expert_compute_dilution_pct": 0.0,
+      "moe_layer_fraction": 1.0,
+      "redundancy_ratio_pct": 25.0,
+      "physical_experts_per_gpu_no_eplb": 16.0,
+      "physical_experts_per_gpu_with_eplb": 20.0,
+      "max_unique_remote_ranks_per_token": 7,
+      "gqa_q_to_kv_ratio": 8.0
+    },
+    "architectural_ratios": {
+      "routed_experts_ratio_ernie_over_qwen": 0.5,
+      "topk_routed_ratio_ernie_over_qwen": 0.75,
+      "moe_layers_ratio_ernie_over_qwen": 0.5625,
+      "routed_compute_share_ratio_ernie_over_qwen": 0.75,
+      "shared_expert_compute_dilution_delta_pp": 25.0,
+      "redundancy_ratio_parity_exact": true,
+      "max_remote_fanout_ratio_ernie_over_qwen": 0.8571
+    },
+    "empirical_ernie45_deltas": {
+      "topo_vs_vllm_stock_agrs": {
+        "per_concurrency": {
+          "C=16": {
+            "output_tok_s_pct_change": 9.89,
+            "total_tok_s_pct_change": 9.88,
+            "ttft_p99_pct_change": 6.2,
+            "itl_p99_pct_change": 98.75,
+            "e2el_p99_pct_change": -10.53
+          },
+          "C=64": {
+            "output_tok_s_pct_change": 22.02,
+            "total_tok_s_pct_change": 22.03,
+            "ttft_p99_pct_change": -17.18,
+            "itl_p99_pct_change": 54.86,
+            "e2el_p99_pct_change": -18.05
+          },
+          "C=128": {
+            "output_tok_s_pct_change": 14.0,
+            "total_tok_s_pct_change": 14.0,
+            "ttft_p99_pct_change": -13.54,
+            "itl_p99_pct_change": -12.52,
+            "e2el_p99_pct_change": -12.34
+          }
+        },
+        "mccl_cross_sw_delta_pp": null,
+        "mccl_cross_wire_delta_pp": null
+      },
+      "topo_vs_vllm_mccl_no_eplb": {
+        "per_concurrency": {
+          "C=16": {
+            "output_tok_s_pct_change": -3.61,
+            "total_tok_s_pct_change": -3.61,
+            "ttft_p99_pct_change": 9.54,
+            "itl_p99_pct_change": 22.84,
+            "e2el_p99_pct_change": 2.67
+          },
+          "C=64": {
+            "output_tok_s_pct_change": 18.94,
+            "total_tok_s_pct_change": 18.94,
+            "ttft_p99_pct_change": -11.97,
+            "itl_p99_pct_change": 139.58,
+            "e2el_p99_pct_change": -15.93
+          },
+          "C=128": {
+            "output_tok_s_pct_change": 12.81,
+            "total_tok_s_pct_change": 12.8,
+            "ttft_p99_pct_change": -12.71,
+            "itl_p99_pct_change": -12.42,
+            "e2el_p99_pct_change": -11.47
+          }
+        },
+        "mccl_cross_sw_delta_pp": -18.069,
+        "mccl_cross_wire_delta_pp": -13.621
+      },
+      "topo_vs_vllm_mccl_default_eplb": {
+        "per_concurrency": {
+          "C=16": {
+            "output_tok_s_pct_change": 2.16,
+            "total_tok_s_pct_change": 2.15,
+            "ttft_p99_pct_change": 12.03,
+            "itl_p99_pct_change": 19.48,
+            "e2el_p99_pct_change": -4.71
+          },
+          "C=64": {
+            "output_tok_s_pct_change": 9.51,
+            "total_tok_s_pct_change": 9.5,
+            "ttft_p99_pct_change": -4.74,
+            "itl_p99_pct_change": 0.37,
+            "e2el_p99_pct_change": -8.68
+          },
+          "C=128": {
+            "output_tok_s_pct_change": 2.38,
+            "total_tok_s_pct_change": 2.37,
+            "ttft_p99_pct_change": 0.12,
+            "itl_p99_pct_change": 0.44,
+            "e2el_p99_pct_change": -2.45
+          }
+        },
+        "mccl_cross_sw_delta_pp": -15.798,
+        "mccl_cross_wire_delta_pp": -11.739
+      }
+    }
+  },
+  "variants": {
+    "vllm_stock_agrs": {
+      "status": "ok",
+      "error": null,
+      "all2all_backend": "allgather_reducescatter",
+      "enable_eplb": false,
+      "eplb_config": null,
+      "moe_kernel_config": {
+        "tuned_dir_checked": "/root/topo-moe-ep/configs/vllm_moe_ernie45",
+        "expected_local_experts_no_eplb": 8,
+        "expected_local_experts_with_eplb": 10,
+        "expected_moe_intermediate_size": 1536,
+        "expected_hidden_size": 2560,
+        "expected_files": [
+          "E=8,N=1536,device_name=MTT_S4000.json",
+          "E=10,N=1536,device_name=MTT_S4000.json"
+        ],
+        "matching_files": [
+          "E=8,N=1536,device_name=MTT_S4000.json",
+          "E=10,N=1536,device_name=MTT_S4000.json"
+        ],
+        "missing_files": [],
+        "use_tuned_folder": true,
+        "untuned_kernel_warning": false,
+        "moe_kernel_config_mode": "matched_tuned_triton_configs",
+        "recommended_tune_commands": [
+          "python3 benchmarks/02_tune_s4000_moe.py --E 8 --N 1536 --K 2560 --topk 6 --gpu 0 --out_json /root/topo-moe-ep/configs/vllm_moe_ernie45/E=8,N=1536,device_name=MTT_S4000.json --out_csv /root/topo-moe-ep/configs/vllm_moe_ernie45/tune_ernie45_E8_N1536.csv",
+          "python3 benchmarks/02_tune_s4000_moe.py --E 10 --N 1536 --K 2560 --topk 6 --gpu 1 --out_json /root/topo-moe-ep/configs/vllm_moe_ernie45/E=10,N=1536,device_name=MTT_S4000.json --out_csv /root/topo-moe-ep/configs/vllm_moe_ernie45/tune_ernie45_E10_N1536.csv"
+        ]
+      },
+      "telemetry": {
+        "telemetry_windows_total": 0,
+        "mccl_self_gpu_pct": null,
+        "mccl_same_sw_pct": null,
+        "mccl_cross_sw_pct": null,
+        "mccl_cross_wire_pct": null,
+        "mccl_avg_remote_ranks": null,
+        "eplb_balancedness": null,
+        "eplb_balancedness_samples": 0,
+        "rebalance_count": 0,
+        "rebalance_stall_mean_ms": null,
+        "rebalance_stall_max_ms": null,
+        "eplb_commits": [],
+        "moe_config_line": "(Worker_DP0_EP0 pid=120215) INFO 12-30 18:23:28 [fused_moe.py:1164] Using configuration from /root/topo-moe-ep/configs/vllm_moe_ernie45/E=8,N=1536,device_name=MTT_S4000.json for MoE layer.",
+        "runtime_tuned_json_verified": true,
+        "prepare_finalize_line": "(Worker_DP0_EP0 pid=120215) INFO 12-30 18:23:19 [unquantized.py:394] Using MoEPrepareAndFinalizeNaiveDPEPModular"
+      },
+      "quality_samples": [
+        {
+          "domain": "zh_systems",
+          "ok": true,
+          "completion_tokens": 96,
+          "output_text": "### 性能瓶颈原因分析\n在双 PCIe 5.0 Switch 拓扑的 8 卡 GPU 节点上部署 MoE 专家并行（EP = 8）时，跨 Switch 的 All - to - All 通信成为主要性能瓶颈，原因如下：\n1. **通信带宽限制**：PCIe 5.0 规范虽然相比 PCIe 4.0 有显著提升，但双 Switch 拓扑下",
+          "sanity": {
+            "non_empty": true,
+            "char_len": 169,
+            "printable_ratio": 1.0,
+            "unique_chars": 82,
+            "pass_sanity": true
+          }
+        },
+        {
+          "domain": "en_math",
+          "ok": true,
+          "completion_tokens": 96,
+          "output_text": "In a Mixture-of-Experts (MoE) layer, shared always-on experts dilute the Amdahl speedup ceiling because they introduce redundancy in the computation. The Amdahl's Law ceiling is determined by the fraction of the workload that can be parallelized. When experts are always-on and shared, they handle a portion of the input regardless of the specific task, meaning this fixed portion cannot be fully parallelized. This",
+          "sanity": {
+            "non_empty": true,
+            "char_len": 415,
+            "printable_ratio": 1.0,
+            "unique_chars": 37,
+            "pass_sanity": true
+          }
+        },
+        {
+          "domain": "python_code",
+          "ok": true,
+          "completion_tokens": 96,
+          "output_text": "\"\"\"\n    Compute the P50, P95, and P99 percentiles of a list of latencies in milliseconds.\n    \n    Args:\n        latencies_ms: A list of latency measurements in milliseconds.\n    \n    Returns:\n        A dictionary with keys 'P50', 'P95', and 'P99' and their corresponding percentile values.\n    \"\"\"\n    # Your implementation here\n```",
+          "sanity": {
+            "non_empty": true,
+            "char_len": 333,
+            "printable_ratio": 1.0,
+            "unique_chars": 39,
+            "pass_sanity": true
+          }
+        }
+      ],
+      "quality_all_pass": true,
+      "per_concurrency": [
+        {
+          "variant": "vllm_stock_agrs",
+          "all2all_backend": "allgather_reducescatter",
+          "concurrency": 16,
+          "target_in_tokens": 1024,
+          "target_out_tokens": 128,
+          "num_requests": 32,
+          "completed_requests": 32,
+          "failed_requests": 0,
+          "wall_s": 121.963,
+          "total_prompt_tokens": 32768,
+          "total_output_tokens": 4096,
+          "req_throughput_rps": 0.262,
+          "output_tok_s": 33.58,
+          "total_tok_s": 302.25,
+          "ttft_mean_ms": 3515.33,
+          "ttft_p50_ms": 3607.96,
+          "ttft_p95_ms": 5186.93,
+          "ttft_p99_ms": 5374.43,
+          "tpot_mean_ms": 450.9,
+          "tpot_p50_ms": 454.32,
+          "tpot_p95_ms": 503.71,
+          "tpot_p99_ms": 503.72,
+          "itl_mean_ms": 450.9,
+          "itl_p50_ms": 474.95,
+          "itl_p95_ms": 493.59,
+          "itl_p99_ms": 511.42,
+          "e2el_mean_ms": 60779.96,
+          "e2el_p99_ms": 67213.65,
+          "peak_gpu_mem_gib": 38.16
+        },
+        {
+          "variant": "vllm_stock_agrs",
+          "all2all_backend": "allgather_reducescatter",
+          "concurrency": 64,
+          "target_in_tokens": 1024,
+          "target_out_tokens": 128,
+          "num_requests": 64,
+          "completed_requests": 64,
+          "failed_requests": 0,
+          "wall_s": 153.936,
+          "total_prompt_tokens": 65536,
+          "total_output_tokens": 8192,
+          "req_throughput_rps": 0.416,
+          "output_tok_s": 53.22,
+          "total_tok_s": 478.95,
+          "ttft_mean_ms": 12357.95,
+          "ttft_p50_ms": 11578.76,
+          "ttft_p95_ms": 18514.04,
+          "ttft_p99_ms": 20071.38,
+          "tpot_mean_ms": 1103.61,
+          "tpot_p50_ms": 1108.04,
+          "tpot_p95_ms": 1161.22,
+          "tpot_p99_ms": 1162.83,
+          "itl_mean_ms": 1104.16,
+          "itl_p50_ms": 1072.33,
+          "itl_p95_ms": 1083.35,
+          "itl_p99_ms": 2621.36,
+          "e2el_mean_ms": 152516.72,
+          "e2el_p99_ms": 153865.18,
+          "peak_gpu_mem_gib": 38.16
+        },
+        {
+          "variant": "vllm_stock_agrs",
+          "all2all_backend": "allgather_reducescatter",
+          "concurrency": 128,
+          "target_in_tokens": 1024,
+          "target_out_tokens": 128,
+          "num_requests": 128,
+          "completed_requests": 128,
+          "failed_requests": 0,
+          "wall_s": 275.056,
+          "total_prompt_tokens": 131072,
+          "total_output_tokens": 16384,
+          "req_throughput_rps": 0.465,
+          "output_tok_s": 59.57,
+          "total_tok_s": 536.1,
+          "ttft_mean_ms": 22212.16,
+          "ttft_p50_ms": 21480.65,
+          "ttft_p95_ms": 38997.45,
+          "ttft_p99_ms": 39027.1,
+          "tpot_mean_ms": 1954.48,
+          "tpot_p50_ms": 1966.55,
+          "tpot_p95_ms": 2049.07,
+          "tpot_p99_ms": 2057.3,
+          "itl_mean_ms": 1955.44,
+          "itl_p50_ms": 1889.49,
+          "itl_p95_ms": 1913.02,
+          "itl_p99_ms": 5027.64,
+          "e2el_mean_ms": 270430.83,
+          "e2el_p99_ms": 274821.03,
+          "peak_gpu_mem_gib": 38.16
+        }
+      ],
+      "server_log_path": "/root/autodl-tmp/phase4_project/csv/phase4_ernie45/server_logs/vllm_ernie45_vllm_stock_agrs.log"
+    },
+    "vllm_mccl_no_eplb": {
+      "status": "ok",
+      "error": null,
+      "all2all_backend": "mccl_all2all",
+      "enable_eplb": false,
+      "eplb_config": null,
+      "moe_kernel_config": {
+        "tuned_dir_checked": "/root/topo-moe-ep/configs/vllm_moe_ernie45",
+        "expected_local_experts_no_eplb": 8,
+        "expected_local_experts_with_eplb": 10,
+        "expected_moe_intermediate_size": 1536,
+        "expected_hidden_size": 2560,
+        "expected_files": [
+          "E=8,N=1536,device_name=MTT_S4000.json",
+          "E=10,N=1536,device_name=MTT_S4000.json"
+        ],
+        "matching_files": [
+          "E=8,N=1536,device_name=MTT_S4000.json",
+          "E=10,N=1536,device_name=MTT_S4000.json"
+        ],
+        "missing_files": [],
+        "use_tuned_folder": true,
+        "untuned_kernel_warning": false,
+        "moe_kernel_config_mode": "matched_tuned_triton_configs",
+        "recommended_tune_commands": [
+          "python3 benchmarks/02_tune_s4000_moe.py --E 8 --N 1536 --K 2560 --topk 6 --gpu 0 --out_json /root/topo-moe-ep/configs/vllm_moe_ernie45/E=8,N=1536,device_name=MTT_S4000.json --out_csv /root/topo-moe-ep/configs/vllm_moe_ernie45/tune_ernie45_E8_N1536.csv",
+          "python3 benchmarks/02_tune_s4000_moe.py --E 10 --N 1536 --K 2560 --topk 6 --gpu 1 --out_json /root/topo-moe-ep/configs/vllm_moe_ernie45/E=10,N=1536,device_name=MTT_S4000.json --out_csv /root/topo-moe-ep/configs/vllm_moe_ernie45/tune_ernie45_E10_N1536.csv"
+        ]
+      },
+      "telemetry": {
+        "telemetry_windows_total": 77,
+        "mccl_self_gpu_pct": 12.824,
+        "mccl_same_sw_pct": 36.737,
+        "mccl_cross_sw_pct": 50.438,
+        "mccl_cross_wire_pct": 57.557,
+        "mccl_avg_remote_ranks": 3.945,
+        "eplb_balancedness": null,
+        "eplb_balancedness_samples": 0,
+        "rebalance_count": 0,
+        "rebalance_stall_mean_ms": null,
+        "rebalance_stall_max_ms": null,
+        "eplb_commits": [],
+        "moe_config_line": "(Worker_DP0_EP0 pid=181500) INFO 12-30 18:37:31 [fused_moe.py:1164] Using configuration from /root/topo-moe-ep/configs/vllm_moe_ernie45/E=8,N=1536,device_name=MTT_S4000.json for MoE layer.",
+        "runtime_tuned_json_verified": true,
+        "prepare_finalize_line": "(Worker_DP0_EP0 pid=181500) INFO 12-30 18:37:19 [unquantized.py:394] Using MoEPrepareAndFinalizeMcclAll2All"
+      },
+      "quality_samples": [
+        {
+          "domain": "zh_systems",
+          "ok": true,
+          "completion_tokens": 96,
+          "output_text": "### 性能瓶颈原因分析\n在双 PCIe 5.0 Switch 拓扑的 8 卡 GPU 节点上部署 MoE 专家并行（EP = 8）时，跨 Switch 的 All - to - All 通信成为主要性能瓶颈，原因如下：\n1. **通信带宽限制**：PCIe 5.0 规范中，单通道带宽为 32GT/s（每秒 320",
+          "sanity": {
+            "non_empty": true,
+            "char_len": 158,
+            "printable_ratio": 1.0,
+            "unique_chars": 81,
+            "pass_sanity": true
+          }
+        },
+        {
+          "domain": "en_math",
+          "ok": true,
+          "completion_tokens": 96,
+          "output_text": "In a Mixture-of-Experts (MoE) layer, shared always-on experts dilute the Amdahl speedup ceiling for optimizing routed-expert All-to-All communication due to the following reasons:\n\n1. **Fixed Expert Overhead**: Always-on experts introduce a baseline computational cost that is independent of the communication pattern. This fixed overhead reduces the proportion of time that can be accelerated by optimizing the communication, thereby limiting the potential",
+          "sanity": {
+            "non_empty": true,
+            "char_len": 457,
+            "printable_ratio": 1.0,
+            "unique_chars": 40,
+            "pass_sanity": true
+          }
+        },
+        {
+          "domain": "python_code",
+          "ok": true,
+          "completion_tokens": 96,
+          "output_text": "\"\"\"\n    Compute the P50, P95, and P99 percentiles of a list of latencies in milliseconds.\n    \n    Args:\n        latencies_ms: A list of latency measurements in milliseconds.\n    \n    Returns:\n        A dictionary with keys 'P50', 'P95', and 'P99' and their corresponding percentile values.\n    \"\"\"\n    # Your implementation here\n```",
+          "sanity": {
+            "non_empty": true,
+            "char_len": 333,
+            "printable_ratio": 1.0,
+            "unique_chars": 39,
+            "pass_sanity": true
+          }
+        }
+      ],
+      "quality_all_pass": true,
+      "per_concurrency": [
+        {
+          "variant": "vllm_mccl_no_eplb",
+          "all2all_backend": "mccl_all2all",
+          "concurrency": 16,
+          "target_in_tokens": 1024,
+          "target_out_tokens": 128,
+          "num_requests": 32,
+          "completed_requests": 32,
+          "failed_requests": 0,
+          "wall_s": 106.995,
+          "total_prompt_tokens": 32768,
+          "total_output_tokens": 4096,
+          "req_throughput_rps": 0.299,
+          "output_tok_s": 38.28,
+          "total_tok_s": 344.54,
+          "ttft_mean_ms": 3839.05,
+          "ttft_p50_ms": 4214.14,
+          "ttft_p95_ms": 4762.45,
+          "ttft_p99_ms": 5210.72,
+          "tpot_mean_ms": 389.29,
+          "tpot_p50_ms": 395.22,
+          "tpot_p95_ms": 433.16,
+          "tpot_p99_ms": 433.16,
+          "itl_mean_ms": 389.28,
+          "itl_p50_ms": 383.26,
+          "itl_p95_ms": 429.89,
+          "itl_p99_ms": 827.43,
+          "e2el_mean_ms": 53278.27,
+          "e2el_p99_ms": 58574.86,
+          "peak_gpu_mem_gib": 41.69
+        },
+        {
+          "variant": "vllm_mccl_no_eplb",
+          "all2all_backend": "mccl_all2all",
+          "concurrency": 64,
+          "target_in_tokens": 1024,
+          "target_out_tokens": 128,
+          "num_requests": 64,
+          "completed_requests": 64,
+          "failed_requests": 0,
+          "wall_s": 150.042,
+          "total_prompt_tokens": 65536,
+          "total_output_tokens": 8192,
+          "req_throughput_rps": 0.427,
+          "output_tok_s": 54.6,
+          "total_tok_s": 491.38,
+          "ttft_mean_ms": 11612.81,
+          "ttft_p50_ms": 12390.28,
+          "ttft_p95_ms": 18102.54,
+          "ttft_p99_ms": 18882.98,
+          "tpot_mean_ms": 1080.92,
+          "tpot_p50_ms": 1076.94,
+          "tpot_p95_ms": 1129.85,
+          "tpot_p99_ms": 1129.86,
+          "itl_mean_ms": 1081.45,
+          "itl_p50_ms": 1050.3,
+          "itl_p95_ms": 1067.03,
+          "itl_p99_ms": 1694.35,
+          "e2el_mean_ms": 148889.4,
+          "e2el_p99_ms": 149994.83,
+          "peak_gpu_mem_gib": 41.73
+        },
+        {
+          "variant": "vllm_mccl_no_eplb",
+          "all2all_backend": "mccl_all2all",
+          "concurrency": 128,
+          "target_in_tokens": 1024,
+          "target_out_tokens": 128,
+          "num_requests": 128,
+          "completed_requests": 128,
+          "failed_requests": 0,
+          "wall_s": 272.154,
+          "total_prompt_tokens": 131072,
+          "total_output_tokens": 16384,
+          "req_throughput_rps": 0.47,
+          "output_tok_s": 60.2,
+          "total_tok_s": 541.81,
+          "ttft_mean_ms": 21630.78,
+          "ttft_p50_ms": 21430.94,
+          "ttft_p95_ms": 38646.77,
+          "ttft_p99_ms": 38653.22,
+          "tpot_mean_ms": 1946.84,
+          "tpot_p50_ms": 1953.53,
+          "tpot_p95_ms": 2045.09,
+          "tpot_p99_ms": 2045.1,
+          "itl_mean_ms": 1947.79,
+          "itl_p50_ms": 1890.33,
+          "itl_p95_ms": 1913.84,
+          "itl_p99_ms": 5021.57,
+          "e2el_mean_ms": 268878.98,
+          "e2el_p99_ms": 272099.67,
+          "peak_gpu_mem_gib": 41.74
+        }
+      ],
+      "server_log_path": "/root/autodl-tmp/phase4_project/csv/phase4_ernie45/server_logs/vllm_ernie45_vllm_mccl_no_eplb.log"
+    },
+    "vllm_mccl_default_eplb": {
+      "status": "ok",
+      "error": null,
+      "all2all_backend": "mccl_all2all",
+      "enable_eplb": true,
+      "eplb_config": {
+        "window_size": 512,
+        "step_interval": 192,
+        "num_redundant_experts": 16,
+        "log_balancedness": true,
+        "policy": "default",
+        "use_async": false
+      },
+      "moe_kernel_config": {
+        "tuned_dir_checked": "/root/topo-moe-ep/configs/vllm_moe_ernie45",
+        "expected_local_experts_no_eplb": 8,
+        "expected_local_experts_with_eplb": 10,
+        "expected_moe_intermediate_size": 1536,
+        "expected_hidden_size": 2560,
+        "expected_files": [
+          "E=8,N=1536,device_name=MTT_S4000.json",
+          "E=10,N=1536,device_name=MTT_S4000.json"
+        ],
+        "matching_files": [
+          "E=8,N=1536,device_name=MTT_S4000.json",
+          "E=10,N=1536,device_name=MTT_S4000.json"
+        ],
+        "missing_files": [],
+        "use_tuned_folder": true,
+        "untuned_kernel_warning": false,
+        "moe_kernel_config_mode": "matched_tuned_triton_configs",
+        "recommended_tune_commands": [
+          "python3 benchmarks/02_tune_s4000_moe.py --E 8 --N 1536 --K 2560 --topk 6 --gpu 0 --out_json /root/topo-moe-ep/configs/vllm_moe_ernie45/E=8,N=1536,device_name=MTT_S4000.json --out_csv /root/topo-moe-ep/configs/vllm_moe_ernie45/tune_ernie45_E8_N1536.csv",
+          "python3 benchmarks/02_tune_s4000_moe.py --E 10 --N 1536 --K 2560 --topk 6 --gpu 1 --out_json /root/topo-moe-ep/configs/vllm_moe_ernie45/E=10,N=1536,device_name=MTT_S4000.json --out_csv /root/topo-moe-ep/configs/vllm_moe_ernie45/tune_ernie45_E10_N1536.csv"
+        ]
+      },
+      "telemetry": {
+        "telemetry_windows_total": 77,
+        "mccl_self_gpu_pct": 13.239,
+        "mccl_same_sw_pct": 38.594,
+        "mccl_cross_sw_pct": 48.167,
+        "mccl_cross_wire_pct": 55.675,
+        "mccl_avg_remote_ranks": 3.899,
+        "eplb_balancedness": 0.7475,
+        "eplb_balancedness_samples": 501,
+        "rebalance_count": 5,
+        "rebalance_stall_mean_ms": 8332.0,
+        "rebalance_stall_max_ms": 9170.0,
+        "eplb_commits": [
+          {
+            "use_source_aware_lut": false,
+            "expected_self_gpu_pct": 13.21,
+            "expected_same_sw_pct": 38.04,
+            "expected_cross_sw_pct": 48.75
+          },
+          {
+            "use_source_aware_lut": false,
+            "expected_self_gpu_pct": 12.63,
+            "expected_same_sw_pct": 37.65,
+            "expected_cross_sw_pct": 49.73
+          },
+          {
+            "use_source_aware_lut": false,
+            "expected_self_gpu_pct": 12.67,
+            "expected_same_sw_pct": 38.35,
+            "expected_cross_sw_pct": 48.98
+          },
+          {
+            "use_source_aware_lut": false,
+            "expected_self_gpu_pct": 13.12,
+            "expected_same_sw_pct": 37.55,
+            "expected_cross_sw_pct": 49.33
+          },
+          {
+            "use_source_aware_lut": false,
+            "expected_self_gpu_pct": 12.59,
+            "expected_same_sw_pct": 37.67,
+            "expected_cross_sw_pct": 49.74
+          }
+        ],
+        "moe_config_line": "(Worker_DP0_EP0 pid=248663) INFO 12-30 18:51:26 [fused_moe.py:1164] Using configuration from /root/topo-moe-ep/configs/vllm_moe_ernie45/E=10,N=1536,device_name=MTT_S4000.json for MoE layer.",
+        "runtime_tuned_json_verified": true,
+        "prepare_finalize_line": "(Worker_DP0_EP0 pid=248663) INFO 12-30 18:51:14 [unquantized.py:394] Using MoEPrepareAndFinalizeMcclAll2All"
+      },
+      "quality_samples": [
+        {
+          "domain": "zh_systems",
+          "ok": true,
+          "completion_tokens": 96,
+          "output_text": "### 性能瓶颈原因分析\n在双 PCIe 5.0 Switch 拓扑的 8 卡 GPU 节点上部署 MoE 专家并行（EP = 8）时，跨 Switch 的 All - to - All 通信成为主要性能瓶颈，原因如下：\n1. **通信带宽限制**：PCIe 5.0 规范中，单通道带宽为 32GT/s（每秒 320",
+          "sanity": {
+            "non_empty": true,
+            "char_len": 158,
+            "printable_ratio": 1.0,
+            "unique_chars": 81,
+            "pass_sanity": true
+          }
+        },
+        {
+          "domain": "en_math",
+          "ok": true,
+          "completion_tokens": 96,
+          "output_text": "In a Mixture-of-Experts (MoE) layer, shared always-on experts dilute the Amdahl speedup ceiling because they introduce redundancy in the computation. The Amdahl's Law ceiling is determined by the fraction of the task that can be parallelized. When experts are always-on and shared, they handle a portion of the input regardless of the specific task, meaning this portion cannot be fully parallelized. This redund",
+          "sanity": {
+            "non_empty": true,
+            "char_len": 412,
+            "printable_ratio": 1.0,
+            "unique_chars": 37,
+            "pass_sanity": true
+          }
+        },
+        {
+          "domain": "python_code",
+          "ok": true,
+          "completion_tokens": 96,
+          "output_text": "\"\"\"\n    Compute the P50, P95, and P99 percentiles of a list of latencies in milliseconds.\n    \n    Args:\n        latencies_ms: A list of latency measurements in milliseconds.\n    \n    Returns:\n        A dictionary with keys 'P50', 'P95', and 'P99' and their corresponding percentile values.\n    \"\"\"\n    # Your implementation here\n```",
+          "sanity": {
+            "non_empty": true,
+            "char_len": 333,
+            "printable_ratio": 1.0,
+            "unique_chars": 39,
+            "pass_sanity": true
+          }
+        }
+      ],
+      "quality_all_pass": true,
+      "per_concurrency": [
+        {
+          "variant": "vllm_mccl_default_eplb",
+          "all2all_backend": "mccl_all2all",
+          "concurrency": 16,
+          "target_in_tokens": 1024,
+          "target_out_tokens": 128,
+          "num_requests": 32,
+          "completed_requests": 32,
+          "failed_requests": 0,
+          "wall_s": 113.384,
+          "total_prompt_tokens": 32768,
+          "total_output_tokens": 4096,
+          "req_throughput_rps": 0.282,
+          "output_tok_s": 36.12,
+          "total_tok_s": 325.12,
+          "ttft_mean_ms": 3595.4,
+          "ttft_p50_ms": 3774.52,
+          "ttft_p95_ms": 4679.38,
+          "ttft_p99_ms": 5094.77,
+          "tpot_mean_ms": 415.8,
+          "tpot_p50_ms": 412.44,
+          "tpot_p95_ms": 455.09,
+          "tpot_p99_ms": 468.1,
+          "itl_mean_ms": 415.8,
+          "itl_p50_ms": 373.88,
+          "itl_p95_ms": 379.45,
+          "itl_p99_ms": 850.71,
+          "e2el_mean_ms": 56402.23,
+          "e2el_p99_ms": 63110.91,
+          "peak_gpu_mem_gib": 41.28
+        },
+        {
+          "variant": "vllm_mccl_default_eplb",
+          "all2all_backend": "mccl_all2all",
+          "concurrency": 64,
+          "target_in_tokens": 1024,
+          "target_out_tokens": 128,
+          "num_requests": 64,
+          "completed_requests": 64,
+          "failed_requests": 0,
+          "wall_s": 138.134,
+          "total_prompt_tokens": 65536,
+          "total_output_tokens": 8192,
+          "req_throughput_rps": 0.463,
+          "output_tok_s": 59.3,
+          "total_tok_s": 533.74,
+          "ttft_mean_ms": 11097.76,
+          "ttft_p50_ms": 11735.6,
+          "ttft_p95_ms": 17122.54,
+          "ttft_p99_ms": 17450.99,
+          "tpot_mean_ms": 992.33,
+          "tpot_p50_ms": 988.97,
+          "tpot_p95_ms": 1040.46,
+          "tpot_p99_ms": 1040.5,
+          "itl_mean_ms": 992.82,
+          "itl_p50_ms": 890.06,
+          "itl_p95_ms": 899.2,
+          "itl_p99_ms": 4044.52,
+          "e2el_mean_ms": 137123.87,
+          "e2el_p99_ms": 138087.2,
+          "peak_gpu_mem_gib": 41.28
+        },
+        {
+          "variant": "vllm_mccl_default_eplb",
+          "all2all_backend": "mccl_all2all",
+          "concurrency": 128,
+          "target_in_tokens": 1024,
+          "target_out_tokens": 128,
+          "num_requests": 128,
+          "completed_requests": 128,
+          "failed_requests": 0,
+          "wall_s": 246.992,
+          "total_prompt_tokens": 131072,
+          "total_output_tokens": 16384,
+          "req_throughput_rps": 0.518,
+          "output_tok_s": 66.33,
+          "total_tok_s": 597.01,
+          "ttft_mean_ms": 18774.33,
+          "ttft_p50_ms": 18616.56,
+          "ttft_p95_ms": 33681.84,
+          "ttft_p99_ms": 33699.7,
+          "tpot_mean_ms": 1774.84,
+          "tpot_p50_ms": 1780.49,
+          "tpot_p95_ms": 1861.08,
+          "tpot_p99_ms": 1861.13,
+          "itl_mean_ms": 1775.72,
+          "itl_p50_ms": 1660.27,
+          "itl_p95_ms": 1696.92,
+          "itl_p99_ms": 4378.76,
+          "e2el_mean_ms": 244179.38,
+          "e2el_p99_ms": 246939.21,
+          "peak_gpu_mem_gib": 41.28
+        }
+      ],
+      "server_log_path": "/root/autodl-tmp/phase4_project/csv/phase4_ernie45/server_logs/vllm_ernie45_vllm_mccl_default_eplb.log"
+    },
+    "vllm_mccl_topo_eplb": {
+      "status": "ok",
+      "error": null,
+      "all2all_backend": "mccl_all2all",
+      "enable_eplb": true,
+      "eplb_config": {
+        "window_size": 512,
+        "step_interval": 192,
+        "num_redundant_experts": 16,
+        "log_balancedness": true,
+        "policy": "topology_aware",
+        "use_async": false,
+        "num_domains": 2,
+        "use_source_aware_lut": true,
+        "source_aware_lut_width": 64,
+        "prefer_self_gpu": true
+      },
+      "moe_kernel_config": {
+        "tuned_dir_checked": "/root/topo-moe-ep/configs/vllm_moe_ernie45",
+        "expected_local_experts_no_eplb": 8,
+        "expected_local_experts_with_eplb": 10,
+        "expected_moe_intermediate_size": 1536,
+        "expected_hidden_size": 2560,
+        "expected_files": [
+          "E=8,N=1536,device_name=MTT_S4000.json",
+          "E=10,N=1536,device_name=MTT_S4000.json"
+        ],
+        "matching_files": [
+          "E=8,N=1536,device_name=MTT_S4000.json",
+          "E=10,N=1536,device_name=MTT_S4000.json"
+        ],
+        "missing_files": [],
+        "use_tuned_folder": true,
+        "untuned_kernel_warning": false,
+        "moe_kernel_config_mode": "matched_tuned_triton_configs",
+        "recommended_tune_commands": [
+          "python3 benchmarks/02_tune_s4000_moe.py --E 8 --N 1536 --K 2560 --topk 6 --gpu 0 --out_json /root/topo-moe-ep/configs/vllm_moe_ernie45/E=8,N=1536,device_name=MTT_S4000.json --out_csv /root/topo-moe-ep/configs/vllm_moe_ernie45/tune_ernie45_E8_N1536.csv",
+          "python3 benchmarks/02_tune_s4000_moe.py --E 10 --N 1536 --K 2560 --topk 6 --gpu 1 --out_json /root/topo-moe-ep/configs/vllm_moe_ernie45/E=10,N=1536,device_name=MTT_S4000.json --out_csv /root/topo-moe-ep/configs/vllm_moe_ernie45/tune_ernie45_E10_N1536.csv"
+        ]
+      },
+      "telemetry": {
+        "telemetry_windows_total": 86,
+        "mccl_self_gpu_pct": 17.036,
+        "mccl_same_sw_pct": 50.594,
+        "mccl_cross_sw_pct": 32.369,
+        "mccl_cross_wire_pct": 43.936,
+        "mccl_avg_remote_ranks": 3.651,
+        "eplb_balancedness": 0.7519,
+        "eplb_balancedness_samples": 502,
+        "rebalance_count": 5,
+        "rebalance_stall_mean_ms": 5408.0,
+        "rebalance_stall_max_ms": 6150.0,
+        "eplb_commits": [
+          {
+            "use_source_aware_lut": true,
+            "expected_self_gpu_pct": 15.62,
+            "expected_same_sw_pct": 44.99,
+            "expected_cross_sw_pct": 39.38
+          },
+          {
+            "use_source_aware_lut": true,
+            "expected_self_gpu_pct": 15.62,
+            "expected_same_sw_pct": 46.33,
+            "expected_cross_sw_pct": 38.05
+          },
+          {
+            "use_source_aware_lut": true,
+            "expected_self_gpu_pct": 15.62,
+            "expected_same_sw_pct": 46.33,
+            "expected_cross_sw_pct": 38.05
+          },
+          {
+            "use_source_aware_lut": true,
+            "expected_self_gpu_pct": 15.62,
+            "expected_same_sw_pct": 46.3,
+            "expected_cross_sw_pct": 38.07
+          },
+          {
+            "use_source_aware_lut": true,
+            "expected_self_gpu_pct": 15.62,
+            "expected_same_sw_pct": 46.41,
+            "expected_cross_sw_pct": 37.96
+          }
+        ],
+        "moe_config_line": "(Worker_DP0_EP0 pid=333823) INFO 12-30 19:04:48 [fused_moe.py:1164] Using configuration from /root/topo-moe-ep/configs/vllm_moe_ernie45/E=10,N=1536,device_name=MTT_S4000.json for MoE layer.",
+        "runtime_tuned_json_verified": true,
+        "prepare_finalize_line": "(Worker_DP0_EP0 pid=333823) INFO 12-30 19:04:40 [unquantized.py:394] Using MoEPrepareAndFinalizeMcclAll2All"
+      },
+      "quality_samples": [
+        {
+          "domain": "zh_systems",
+          "ok": true,
+          "completion_tokens": 96,
+          "output_text": "### 跨 Switch 的 All-to-All 通信成为主要性能瓶颈的原因\n1. **带宽限制**：PCIe 5.0 Switch 拓扑中，跨 Switch 的 All-to-All 通信涉及大量数据在不同 Switch 之间的传输。每个 GPU 需要与所有其他 GPU（共 7 个）进行全连接通信，数据量巨大。而 PCIe 5.0 本身带宽有限，当数据量超过 Switch",
+          "sanity": {
+            "non_empty": true,
+            "char_len": 189,
+            "printable_ratio": 1.0,
+            "unique_chars": 85,
+            "pass_sanity": true
+          }
+        },
+        {
+          "domain": "en_math",
+          "ok": true,
+          "completion_tokens": 96,
+          "output_text": "In a Mixture-of-Experts (MoE) layer, shared always-on experts dilute the Amdahl speedup ceiling because they introduce redundancy in the computation. The Amdahl's Law ceiling is determined by the fraction of the task that can be parallelized. When experts are always-on and shared, they handle a portion of the input regardless of the specific task, meaning this portion cannot be fully parallelized. This redund",
+          "sanity": {
+            "non_empty": true,
+            "char_len": 412,
+            "printable_ratio": 1.0,
+            "unique_chars": 37,
+            "pass_sanity": true
+          }
+        },
+        {
+          "domain": "python_code",
+          "ok": true,
+          "completion_tokens": 96,
+          "output_text": "\"\"\"\n    Compute the P50, P95, and P99 percentiles of a list of latencies in milliseconds.\n    \n    Args:\n        latencies_ms: A list of latency measurements in milliseconds.\n    \n    Returns:\n        A dictionary with keys 'P50', 'P95', and 'P99' and their corresponding percentile values.\n    \"\"\"\n    # Your implementation here\n```",
+          "sanity": {
+            "non_empty": true,
+            "char_len": 333,
+            "printable_ratio": 1.0,
+            "unique_chars": 39,
+            "pass_sanity": true
+          }
+        }
+      ],
+      "quality_all_pass": true,
+      "per_concurrency": [
+        {
+          "variant": "vllm_mccl_topo_eplb",
+          "all2all_backend": "mccl_all2all",
+          "concurrency": 16,
+          "target_in_tokens": 1024,
+          "target_out_tokens": 128,
+          "num_requests": 32,
+          "completed_requests": 32,
+          "failed_requests": 0,
+          "wall_s": 111.002,
+          "total_prompt_tokens": 32768,
+          "total_output_tokens": 4096,
+          "req_throughput_rps": 0.288,
+          "output_tok_s": 36.9,
+          "total_tok_s": 332.1,
+          "ttft_mean_ms": 3743.97,
+          "ttft_p50_ms": 3992.17,
+          "ttft_p95_ms": 5451.94,
+          "ttft_p99_ms": 5707.8,
+          "tpot_mean_ms": 405.42,
+          "tpot_p50_ms": 402.52,
+          "tpot_p95_ms": 429.47,
+          "tpot_p99_ms": 441.8,
+          "itl_mean_ms": 405.42,
+          "itl_p50_ms": 374.31,
+          "itl_p95_ms": 380.7,
+          "itl_p99_ms": 1016.44,
+          "e2el_mean_ms": 55232.49,
+          "e2el_p99_ms": 60136.71,
+          "peak_gpu_mem_gib": 41.22
+        },
+        {
+          "variant": "vllm_mccl_topo_eplb",
+          "all2all_backend": "mccl_all2all",
+          "concurrency": 64,
+          "target_in_tokens": 1024,
+          "target_out_tokens": 128,
+          "num_requests": 64,
+          "completed_requests": 64,
+          "failed_requests": 0,
+          "wall_s": 126.146,
+          "total_prompt_tokens": 65536,
+          "total_output_tokens": 8192,
+          "req_throughput_rps": 0.507,
+          "output_tok_s": 64.94,
+          "total_tok_s": 584.46,
+          "ttft_mean_ms": 10657.56,
+          "ttft_p50_ms": 11294.46,
+          "ttft_p95_ms": 16318.81,
+          "ttft_p99_ms": 16623.11,
+          "tpot_mean_ms": 902.56,
+          "tpot_p50_ms": 899.12,
+          "tpot_p95_ms": 949.38,
+          "tpot_p99_ms": 949.39,
+          "itl_mean_ms": 903.0,
+          "itl_p50_ms": 826.3,
+          "itl_p95_ms": 834.02,
+          "itl_p99_ms": 4059.4,
+          "e2el_mean_ms": 125282.11,
+          "e2el_p99_ms": 126098.13,
+          "peak_gpu_mem_gib": 41.22
+        },
+        {
+          "variant": "vllm_mccl_topo_eplb",
+          "all2all_backend": "mccl_all2all",
+          "concurrency": 128,
+          "target_in_tokens": 1024,
+          "target_out_tokens": 128,
+          "num_requests": 128,
+          "completed_requests": 128,
+          "failed_requests": 0,
+          "wall_s": 241.272,
+          "total_prompt_tokens": 131072,
+          "total_output_tokens": 16384,
+          "req_throughput_rps": 0.531,
+          "output_tok_s": 67.91,
+          "total_tok_s": 611.16,
+          "ttft_mean_ms": 19039.39,
+          "ttft_p50_ms": 18997.96,
+          "ttft_p95_ms": 33739.74,
+          "ttft_p99_ms": 33741.23,
+          "tpot_mean_ms": 1726.87,
+          "tpot_p50_ms": 1732.49,
+          "tpot_p95_ms": 1813.47,
+          "tpot_p99_ms": 1813.5,
+          "itl_mean_ms": 1727.72,
+          "itl_p50_ms": 1635.97,
+          "itl_p95_ms": 1669.3,
+          "itl_p99_ms": 4398.0,
+          "e2el_mean_ms": 238351.39,
+          "e2el_p99_ms": 240899.57,
+          "peak_gpu_mem_gib": 41.22
+        }
+      ],
+      "server_log_path": "/root/autodl-tmp/phase4_project/csv/phase4_ernie45/server_logs/vllm_ernie45_vllm_mccl_topo_eplb.log"
+    }
+  }
+}

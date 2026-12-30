@@ -2,7 +2,7 @@
 
 面向层级式多卡互联拓扑（以单机 8×MTT S4000 双 PCIe 5.0 Switch 4+4 拓扑为实测平台）的**拓扑感知专家并行负载均衡（Topo-EPLB）**、**负载均衡的源感知副本路由（Source-Aware Replica Routing）**、**真实 `vLLM 0.29.1.musa` 8 卡高并发在线 Serving 与 15 分钟连续领域漂移自愈实装**、**双 Switch 拓扑感知 3D 并行与 16K–128K Hybrid USP 上下文并行**、**985 GB 主机内存 L2 KV Cache 异步流水卸载系统**、**双微批通信计算重叠（TBO）与 MCCL 协议锁定实证**，以及 **MUSA 原生 FSDP2/HSDP + 环形锁页池 Async DCP 审计框架**。
 
-全部受控消融、真实 `vllm serve` 在线高并发与 900 s 领域漂移评测、3D/USP 并行、主机内存 L2 KV 卸载、MCCL 协议扫描与 FSDP2/DCP 训练实验均在真实 8×MTT S4000（`mp_22` 架构，48 GiB GDDR6/卡，985 GB DDR5 主机内存）整机上基于真实 **Qwen3-30B-A3B**（48 层 128 专家）、**Qwen3-14B**（40 层）与 **Qwen3-8B**（36 层）完成，沉淀 **11 份完整 Perfetto Trace**、**11 张 220-DPI 中文分析图** 与 **12 项底层缺陷定位**（配套训推分离 GRPO 独立仓库见 [disagg-grpo-sys](https://github.com/ji096929/disagg-grpo-sys)）。
+全部受控消融、真实 `vllm serve` 在线高并发/并行边界/原生 CPU KV Offload/跨架构（`ERNIE-4.5-21B-A3B-PT`）与 900 s 领域漂移评测、3D/USP 并行、主机内存 L2 KV 卸载、MCCL 协议扫描与 FSDP2/DCP 训练实验均在真实 8×MTT S4000（`mp_22` 架构，48 GiB GDDR6/卡，985 GB DDR5 主机内存）整机上基于真实 **Qwen3-30B-A3B**（48 层 128 专家）、**ERNIE-4.5-21B-A3B-PT**（28 层 64 路由 + 2 共享专家）、**Qwen3-14B**（40 层）与 **Qwen3-8B**（36 层）完成，沉淀 **11 份完整 Perfetto Trace**、**14 张 220-DPI 中文分析图**、**13 份 S4000 Triton MoE 调优配置** 与 **15 项底层缺陷定位**（配套活体双引擎训推分离 GRPO 独立仓库见 [disagg-grpo-sys](https://github.com/ji096929/disagg-grpo-sys)）。
 
 ---
 
@@ -21,6 +21,9 @@
 | **双 Switch 3D 并行与 16K–128K USP** | 3D 1F1B 并行中 `tp4_pp2_topo` 将 `Qwen3-8B/14B` 跨 Switch 流量由 `27.00/37.50 GiB` 砍至 **`0.50/0.625 GiB`（`-98.1%/-98.3%`）**，`tp2_pp2_dp2_1f1b` 吞吐达 **`2,243.2 / 1,438.3 tok/s`（`+22.5% / +9.0%`**，MFU `17.36% / 20.38% @76.26TF`）；`16K–128K` 上下文并行中 `hybrid_usp_4x2` 将 AlltoAll 在 `64K/128K` 提速 **`2.35× / 2.52×`**（精准匹配 `2.46×` 物理断崖），总耗时较 `ring_8` 快 **`1.53× / 1.51×`** 且 128K 与 `ulysses_8` 持平（`CosSim=0.999999`） | [06_3d_parallel_8b.csv](results/s4000_8gpu/phase3_3d_usp/06_3d_parallel_8b.csv) / [06_3d_parallel_14b.csv](results/s4000_8gpu/phase3_3d_usp/06_3d_parallel_14b.csv) / [06_hybrid_usp_16k_128k.csv](results/s4000_8gpu/phase3_3d_usp/06_hybrid_usp_16k_128k.csv) |
 | **985 GB 主机内存 L2 KV Cache 卸载** | 固定 **`256 MiB/卡`** 4 槽锁页环形池 + 逐层异步流水恢复在 `512..32K` 全区间跑赢重算：`32K` 下 `Qwen3-8B` 提速 **`38.34×`**（`15,190.8 → 396.2 ms`，流水掩盖 `45.3%`，`MaxDiff=0.0`），`Qwen3-30B-A3B` 提速 **`25.69×`**（`18,620.3 → 724.7 ms`，KV 位级误差 `0.0`）；实测 8 卡并发主机 DDR5 聚合恢复带宽饱和于 **`55–60 GB/s`**；32 会话×3 轮（4× 超订）重放中异步 L2 压降重访 TTFT P99 **`-88.8%`（8B） / `-80.4%`（30B-A3B）** | [07_l2_kv_crossover.csv](results/s4000_8gpu/phase3_l2_kv/07_l2_kv_crossover.csv) / [07_l2_kv_multi_gpu_contention.csv](results/s4000_8gpu/phase3_l2_kv/07_l2_kv_multi_gpu_contention.csv) / [07_l2_kv_replay.csv](results/s4000_8gpu/phase3_l2_kv/07_l2_kv_replay.csv) |
 | **15 分钟连续在线领域漂移自愈** | 真实 8 卡 `vllm serve` (`Qwen3-30B-A3B, C=64, 1024×128`) 连续运行 900 s（`Code+Math → Zh+En → Mixed`，0 失败）：`Default-EPLB` 跨 Switch 路由始终平直 `49.32%`，**`Topo-EPLB`** 均值压至 **`28.73%`（`-20.59 pp`）** 并在 `t=300 s` 漂移冲击至 `38.34%` 后经重排自愈回落至 **`32.43% → 30.13%`**；6 次在线重排停顿均值减半 **`11.73 s → 5.86 s`（`-50.0%`）**，重排窗口最高 ITL P99 尖峰 **`-46.0%`**（`15.45 s → 8.35 s`），全局 ITL P99 **`-39.5%`**，总吞吐 **`+5.79%`**（Phase 3 **`+18.25%`**） | [08_vllm_drift_timeseries.csv](results/s4000_8gpu/phase3_drift/08_vllm_drift_timeseries.csv) / [08_vllm_drift_rebalance_events.csv](results/s4000_8gpu/phase3_drift/08_vllm_drift_rebalance_events.csv) / [08_vllm_drift_summary.json](results/s4000_8gpu/phase3_drift/08_vllm_drift_summary.json) |
+| **8 卡 `vLLM` 并行选型边界（Phase 4）** | 先行补齐 `TP=8`（`E=128,N=96`，最高 `17.61×`）与 `TP=4`（`E=128,N=192`，最高 `13.77×`）调优 JSON 杜绝弱基线假象；`C=1..128` 实测给出精准交叉点 **`C* = 4.07`**——`C=1` 下 `tp8_dp1` 延迟最低（TTFT `495.8 ms`, ITL `144.8 ms`）；同 Switch 零跨线 `tp4_dp2` 在 `C=8/32/128` 吞吐较 `tp8_dp1` 高 **`+79.1% / +83.2% / +92.4%`**；`C≥8` 起 `DP8+EP8` 全面反超，**`dp8_ep8_topo_eplb`** 在 `C=128` 达 **`58.08 tok/s`（`6.22×` vs `tp8` / `3.23×` vs `tp4_dp2`）**，ITL P50 降 **`-85.8%`** | [10a_vllm_tp_vs_ep.csv](results/s4000_8gpu/phase4_boundary_kv/10a_vllm_tp_vs_ep.csv) / [10a_vllm_tp_vs_ep.json](results/s4000_8gpu/phase4_boundary_kv/10a_vllm_tp_vs_ep.json) / [configs/vllm_moe/](configs/vllm_moe/) |
+| **真实 `vLLM V1` 原生 CPU KV Offload（Phase 4）** | 实测未打补丁原版 `vLLM 0.29.1.musa` 因硬编码 `torch.cuda.cudart().cudaHostRegister` 在 MUSA 上启动必崩（`exit 1`）；提交 **2 行 `musart` 补丁** [vllm_029_musa_kv_offload_musart.patch](patches/vllm_029_musa_kv_offload_musart.patch) 后，在 `Qwen3-8B` 24 会话×3 轮（`6144` 前缀、`3.86×` L1 超售）上对抗强基线 `--enable-prefix-caching`（LRU 淘汰致命中率 `0.00%`）：复访 TTFT P50 **`2872.2 → 575.7 ms`（`4.99× / -80.0%`）**、P99 **`4.88×`**、Prefill 吞吐 **`+26.1%`**、墙钟耗时 **`-20.7%`**，Prometheus `external_prefix_cache_hit_rate = 63.86%` 逼近 `64.00%` 理论上界 | [10b_vllm_kv_offload_stock_unpatched.csv](results/s4000_8gpu/phase4_boundary_kv/10b_vllm_kv_offload_stock_unpatched.csv) / [10b_vllm_kv_offload_patched.csv](results/s4000_8gpu/phase4_boundary_kv/10b_vllm_kv_offload_patched.csv) / [vllm_029_musa_kv_offload_musart.patch](patches/vllm_029_musa_kv_offload_musart.patch) |
+| **跨架构泛化：`ERNIE-4.5-21B-A3B-PT`（Phase 4）** | 在 64 路由 + **2 常驻共享专家**（`25%` Amdahl 稀释）、Top-6、`27` MoE 层的 `ERNIE-4.5` 上完成等权调优配置（`E=8/10, N=1536`，最高 `11.15×`）与 4 方案 8 卡实测：`Topo-EPLB` 在 `C=64` 输出吞吐 **`64.94 tok/s`**（vs Stock AgRs **`+22.02%`** / vs Default **`+9.51%`**），`C=128` 达 **`67.91 tok/s`**（`+14.00%` vs Stock / `+2.38%` vs Default）；跨 Switch 路由降 **`-15.80 pp`**（`48.17%→32.37%`）、实传线缆降 **`-11.74 pp`**、在线重排停顿降 **`-35.1%`**（`8.33→5.41 s`） | [09_ernie45_cross_arch.csv](results/s4000_8gpu/phase4_ernie45/09_ernie45_cross_arch.csv) / [09_ernie45_cross_arch.json](results/s4000_8gpu/phase4_ernie45/09_ernie45_cross_arch.json) / [configs/vllm_moe_ernie45/](configs/vllm_moe_ernie45/) |
 
 ---
 
@@ -363,6 +366,77 @@
 
 ---
 
+### 13. 8 卡 `vLLM` 并行选型边界：`TP8` vs 同 Switch `TP4×DP2` vs `DP8+EP8`（`10_bench_vllm_tp_ep_and_kv_offload.py --mode tp_ep`）
+
+![8卡vLLM并行选型边界TP8_TP4DP2_DP8EP8](docs/figures/fig12_vllm_tp_vs_ep_boundary.png)
+
+> **先补齐强基线调优、杜绝弱基线假象**：若直接拿调优过的 `DP8+EP8`（`E=16..24, N=768`）去对比未调优的 `TP=8`（`E=128, N=96`）和 `TP=4`（`E=128, N=192`），会制造虚假的 EP 优势。本实验先在 8×S4000 上完成 `E=128,N=96`（较默认启发式加速 **`2.19×–17.61×`**，`M=1024` 从 `98.96 ms` 压至 `5.62 ms`）与 `E=128,N=192`（加速 **`2.38×–13.77×`**，`M=1024` 从 `138.26 ms` 压至 `10.04 ms`）的 FusedMoE Triton 配置调优并归档至 [configs/vllm_moe/](configs/vllm_moe/)，确保全部 4 种并行策略均运行在各自最强算子配置下（`Qwen3-30B-A3B`，`1024→128`，四领域固定种子，`MCCL BUFF8M+CH28`，[10a_vllm_tp_vs_ep.csv](results/s4000_8gpu/phase4_boundary_kv/10a_vllm_tp_vs_ep.csv) / [10a_vllm_tp_vs_ep.json](results/s4000_8gpu/phase4_boundary_kv/10a_vllm_tp_vs_ep.json)）。
+
+| 并发 `C` | 部署策略 | 输出吞吐 (tok/s) | 相对 `TP8` 吞吐 | TTFT P50 (ms) | ITL P50 (ms) | E2EL P99 (ms) | 峰值显存 (GiB) | 跨 Switch 路由 / 线缆占比 |
+| :---: | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **`C=1`** | **`tp8_dp1`**（跨 Switch TP8） | **6.77** | 基线 | **495.78** | **144.75** | **18,941.7** | 38.12 | — |
+| `C=1` | `tp4_dp2_intra_switch`（同 Switch TP4×DP2） | 6.50 | `-3.99%` | 721.08 | 149.17 | 19,763.1 | 38.54 | — |
+| `C=1` | `dp8_ep8_default_eplb` | 2.76 | `-59.2%` | 1,265.13 | 239.07 | 55,868.8 | 40.76 | 45.40% / 54.62% |
+| `C=1` | `dp8_ep8_topo_eplb` | 3.31 | `-51.1%` | 1,245.73 | 238.82 | 44,030.8 | 40.83 | **31.40% / 45.03%** |
+| `C=8` | `tp8_dp1` | 8.77 | 基线 | 3,127.48 | 887.31 | 118,616.5 | 38.12 | — |
+| `C=8` | `tp4_dp2_intra_switch` | 15.71 | `+79.13%` | 2,703.73 | 485.03 | 65,682.4 | 38.54 | — |
+| `C=8` | **`dp8_ep8_default_eplb`** | **19.66** | **`+124.2%`** | 2,726.79 | **288.56** | **59,855.3** | 40.81 | 45.40% / 54.62% |
+| `C=8` | `dp8_ep8_topo_eplb` | 17.25 | `+96.7%` | **2,620.64** | 365.68 | 69,930.4 | 40.86 | **31.40% / 45.03%** |
+| `C=32` | `tp8_dp1` | 9.18 | 基线 | 13,675.46 | 3,390.95 | 473,082.0 | 38.12 | — |
+| `C=32` | `tp4_dp2_intra_switch` | 16.82 | `+83.22%` | 8,043.85 | 1,853.85 | 249,606.5 | 38.54 | — |
+| `C=32` | `dp8_ep8_default_eplb` | 36.80 | `4.01×` | 7,629.48 | 751.22 | 126,141.8 | 41.37 | 45.40% / 54.62% |
+| **`C=32`** | **`dp8_ep8_topo_eplb`** | **38.42** | **`4.19×` (`+4.40%` vs Def)** | **7,576.11** | **734.42** | **118,132.6** | 41.33 | **31.40% / 45.03%** |
+| `C=128` | `tp8_dp1` | 9.34 | 基线 | 137,848.19 | 13,220.62 | 1,753,708.8 | 38.12 | — |
+| `C=128` | `tp4_dp2_intra_switch` | 17.97 | `+92.40%` | 53,799.84 | 6,765.37 | 911,565.4 | 38.54 | — |
+| `C=128` | `dp8_ep8_default_eplb` | 57.62 | `6.17×` | **21,025.35** | 1,880.86 | 284,281.6 | 41.37 | 45.40% / 54.62% |
+| **`C=128`** | **`dp8_ep8_topo_eplb`** | **58.08** | **`6.22×` (`3.23×` vs TP4×DP2)** | 22,174.71 | **1,878.10** | **281,640.1** | 41.33 | **31.40% / 45.03%** |
+
+> **工程选型边界结论**：
+> 1. **对数插值交叉点 `C* = 4.07`**：在单请求交互场景（`C = 1`），`tp8_dp1` 以 8 卡分摊权重读带宽夺得最低 TTFT（`495.8 ms`，较 EP 快 `2.51×`）与 ITL（`144.8 ms`）；但一旦并发超过 `C* ≈ 4`，`TP8` 每层 2 次跨 Switch `AllReduce` 迅速锁死扩展性（`C=8→128` 仅从 `8.77` 爬到 `9.34 tok/s`）。
+> 2. **拓扑感知 `TP4×DP2` 显著碾压跨 Switch `TP8`**：将 TP 锁在单侧 Switch（GPU `0–3` 与 `4–7` 各 1 个独立 DP 副本，恰好对齐 `Qwen3-30B-A3B` 的 4 个 GQA KV Head 实现零 KV 复制），在 `C=8/32/128` 吞吐较 `tp8_dp1` 暴涨 **`+79.1% / +83.2% / +92.4%`**、ITL P50 压低 **`-45.3% ~ -48.8%`**。
+> 3. **高并发区 `DP8+EP8 + Topo-EPLB` 绝对胜出**：`C≥8` 起 `DP8+EP8` 凭借 8 份独立 Attention DP 实例全面反超 `TP4×DP2`（`C=8` 短窗口 24 请求下因重排时机差异 `default_eplb` 略高，进入 `C=32 / 128` 后 `dp8_ep8_topo_eplb` 全面领跑，最高达 **`58.08 tok/s`**，较 `TP8` 提速 **`6.22×`**、较 `TP4×DP2` 提速 **`3.23×`**，跨 Switch 路由降 **`-14.00 pp`**，ITL P50 降 **`-85.8%`**）。
+
+---
+
+### 14. 真实 `vLLM V1` 原生 CPU KV Offload 排障与 2 行 `musart` 补丁实证（`10_bench_vllm_tp_ep_and_kv_offload.py --mode kv_offload`）
+
+![真实vLLM_V1原生CPU_KV_Offload排障与实测](docs/figures/fig13_vllm_native_kv_offload.png)
+
+> **实验设计与强基线原则**：在单卡 MTT S4000 上运行真实 `vLLM 0.29.1.musa` V1 引擎（`Qwen3-8B`），构造 **24 会话 × 3 轮**（共 72 请求，每会话共享 `6,144` token 固定长前缀 + `256` token 轮次增量 → `32` token 输出），并通过 `--kv-cache-memory-bytes 5637144576`（`5.25 GiB`，L1 仅容 `~6.22` 个会话，形成 **`3.86×` L1 超售**）制造真实多轮 Agent/RAG LRU 淘汰悬崖。主强基线必须开启 `--enable-prefix-caching`（`vllm_gpu_prefix_only`），辅以参考下界 `vllm_no_prefix_cache`，对照开启 `--kv-offloading-size 48 --kv-offloading-backend native` 的 `vllm_native_cpu_kv_offload`。
+
+1. **原版 `vLLM 0.29.1.musa` 必崩排障闭环**：未打补丁时，`vllm_native_cpu_kv_offload` 在 `EngineCore` 初始化阶段直接崩溃（`exit code 1`），根因为 `vllm/v1/kv_offload/cpu/gpu_worker.py:206` 硬编码 `torch.cuda.cudart().cudaHostRegister(...)`（退出清理路径 `vllm/v1/kv_offload/cpu/shared_offload_region.py:314` 同步硬编码 `cudaHostUnregister`），在 MUSA 平台抛出 `AttributeError: module 'torch_musa' has no attribute 'cudart'. Did you mean: 'musart'?`。
+2. **2 行标准补丁解锁原生 V1 CPU 卸载**：在 [patches/vllm_029_musa_kv_offload_musart.patch](patches/vllm_029_musa_kv_offload_musart.patch) 中对上述两处增加 `if hasattr(torch, 'musa') and hasattr(torch.musa, 'musart'):` 分支改调 `torch.musa.musart().musaHostRegister / musaHostUnregister`。打入补丁后，72/72 请求零错误完成，实测结果如下（[10b_vllm_kv_offload_stock_unpatched.csv](results/s4000_8gpu/phase4_boundary_kv/10b_vllm_kv_offload_stock_unpatched.csv) / [10b_vllm_kv_offload_patched.csv](results/s4000_8gpu/phase4_boundary_kv/10b_vllm_kv_offload_patched.csv)）：
+
+| 方案（`Qwen3-8B`, 72 请求） | 状态 | 首轮 Init TTFT P50 (ms) | 复访 Revisit TTFT P50 / P95 / P99 (ms) | Prefill 吞吐 (tok/s) | 总墙钟耗时 (s) | Prometheus GPU / External 命中率 | Host RSS 峰值 / 显存峰值 (GiB) |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| `vllm_no_prefix_cache`（参考下界） | `72/72 ok` | 2,873.28 | 2,871.87 / 2,894.86 / 2,895.34 | 906.12 | 501.45 | — / — | 6.89 / 25.01 |
+| `vllm_gpu_prefix_only`（**强基线**） | `72/72 ok` | **2,876.08** | 2,872.21 / 2,894.59 / 2,896.26 | 907.96 | 500.44 | `0.00%` / — | 6.89 / 25.01 |
+| `vllm_native_cpu_kv_offload`（原版未修复） | **`exit 1`** | — | `AttributeError: torch_musa has no cudart` | — | — | — | — |
+| **`vllm_native_cpu_kv_offload`（+2 行 `musart` 补丁）** | **`72/72 ok`** | 2,950.46 (`+2.6%`) | **`575.68 / 587.15 / 593.44`** (**`4.99× / -80.0%`**) | **1,144.87 (`+26.1%`)** | **396.88 (`-20.7%`)** | `0.00%` / **`63.86%`** | **54.92 (`+48.0`)** / **25.01** |
+
+> **数学闭环验证**：在 24 会话轮询 3 轮的 `3.86×` L1 超售下，强基线 `vllm_gpu_prefix_only` 的 L1 前缀在再次访问前已被 LRU 全部驱逐，Prometheus `/metrics` 实测 `gpu_prefix_cache_hit_rate = 0.00%`（`0 / 454,373` tokens），复访 TTFT 与无缓存完全退化一致；打入 2 行 `musart` 补丁后，`vLLM V1` 原生将冷 KV 异步卸载至 `48 GB` 锁页主机内存（Host RSS 从 `6.89` 升至 `54.92 GiB`，显存严格持平 `25.01 GiB`），Prometheus 实测 `external_prefix_cache_hit_rate = 63.86%`，距离三轮任务理论命中上界 $\frac{2 \times 6144}{3 \times (6144 + 256)} = \mathbf{64.00\%}$ 仅差 **`0.14 pp`**（块边界取整损耗），驱动复访 TTFT P50 提速 **`4.99×`（`-80.0%`）**、P99 提速 **`4.88×`**、端到端 Prefill 吞吐 **`+26.1%`**、总墙钟缩短 **`103.6 s`（`-20.7%`）**。
+
+---
+
+### 15. 跨架构 MoE 泛化实测：`ERNIE-4.5-21B-A3B-PT`（64 路由 + 2 共享专家，Top-6，27L）（`09_bench_ernie45_cross_arch.py`）
+
+![ERNIE45跨架构泛化实测与Qwen3对比](docs/figures/fig14_ernie45_cross_arch.png)
+
+> **为何选 `ERNIE-4.5-21B-A3B-PT` 做跨架构验证？** 相比 `Qwen3-30B-A3B`（48 MoE 层、128 路由 / 0 共享专家、Top-8、GQA 32Q/4KV、`N=768`），`ERNIE-4.5-21B-A3B-PT` 具备截然不同的架构特征：28 层（27 MoE + 1 Dense）、**64 路由 + 2 常驻共享专家**、Top-6 + `aux_loss_free`（`e_score_correction_bias`）、GQA 20Q/4KV、`N=1536`。两个常驻共享专家固定吸收 `2 / (6 + 2) = 25%` 专家算力（路由计算占比由 `100%` 稀释至 `75%`），天然压缩了路由通信优化的 Amdahl 理论上限；同时，我们同样先行在 S4000 上完成 `E=8, N=1536`（最高 **`11.15×`**）与 `E=10, N=1536`（最高 **`10.94×`**）的等权 Triton 配置调优（归档于 [configs/vllm_moe_ernie45/](configs/vllm_moe_ernie45/)），并按 `25%` 对等冗余比例（`num_redundant_experts=16`）在 8×S4000 上完成四方案受控评测（[09_ernie45_cross_arch.csv](results/s4000_8gpu/phase4_ernie45/09_ernie45_cross_arch.csv) / [09_ernie45_cross_arch.json](results/s4000_8gpu/phase4_ernie45/09_ernie45_cross_arch.json)）：
+
+| 方案（`ERNIE-4.5-21B-A3B-PT`, `1024→128`） | `C=16` 吞吐 (tok/s) | `C=64` 吞吐 (tok/s) | `C=128` 吞吐 (tok/s) | `C=64` TTFT / E2EL P99 (s) | 跨 Switch 路由 (`CrossSW`) | 跨 Switch 线缆 (`CrossWire`) | 在线重排停顿均值 / 最大 (ms) |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| `vllm_stock_agrs`（原版 AgRs，无 EPLB） | 33.58 | 53.22 | 59.57 | 20.07 / 153.87 | — | — | — |
+| `vllm_mccl_no_eplb`（MCCL A2A，无 EPLB） | **38.28** | 54.60 | 60.20 | 18.88 / 149.99 | 50.44% | 57.56% | — |
+| `vllm_mccl_default_eplb`（Default EPLB, `R=16`） | 36.12 | 59.30 | 66.33 | 17.45 / 138.09 | 48.17% | 55.68% | 8,332 / 9,170 |
+| **`vllm_mccl_topo_eplb`（本文 Topo-EPLB, `R=16`）** | 36.90 | **64.94** | **67.91** | **16.62 / 126.10** | **32.37% (`-15.80 pp`)** | **43.94% (`-11.74 pp`)** | **5,408 (`-35.1%`) / 6,150** |
+
+> **跨架构泛化与诚实边界结论**：
+> 1. **共享专家稀释下依然稳健胜出**：尽管 `ERNIE-4.5` 仅有 64 路由专家、27 个 MoE 层且存在 `25%` 共享专家算力稀释，`Topo-EPLB + Source-Aware LUT + mccl_all2all` 仍在 `C=64` 取得 **`+22.02%` vs Stock AgRs**、**`+18.94%` vs No-EPLB**、**`+9.51%` vs Default EPLB** 的显著优势（E2EL P99 较 Stock AgRs 降 **`-18.05%`**、较 Default 降 **`-8.68%`**），并在 `C=128` 达到全场最高 **`67.91 tok/s`**（`+14.00%` vs Stock AgRs / `+2.38%` vs Default）。
+> 2. **机理性指标双架构一致收敛**：与 `Qwen3-30B-A3B` 对比，`ERNIE-4.5` 的 `CrossSW` 降幅（`-15.80 pp` vs `-20.59 pp`）、`CrossWire` 降幅（`-11.74 pp` vs `-13.50 pp`）及匈牙利槽位复用带来的在线重排停顿降幅（`-35.1%` vs `-50.0%`）均与 Top-6/Top-8 扇出比和 27L/48L 层数比严格成比例；同时在 `C=16` 轻负载下，`Topo-EPLB` 因周期重排开销略低于无 EPLB 的 `vllm_mccl_no_eplb`（`-3.61%`），进一步印证了仅在中高并发（`C≥64`）开启在线重排的工程边界。
+
+---
+
 ## 仓库目录结构
 
 ```text
@@ -371,16 +445,20 @@ topo-moe-ep/
 ├── pyproject.toml                         # 包配置与 pytest 依赖
 ├── analysis/
 │   ├── plot_all_figures.py                # 一键从 results/s4000_8gpu/ 复现 Phase 1/2 全部 8 张高清中文图表 (fig1..fig8)
-│   └── plot_phase3_figures.py             # 一键从 phase3_* 结果目录复现 Phase 3 全部 3 张高清中文图表 (fig9..fig11)
+│   ├── plot_phase3_figures.py             # 一键从 phase3_* 结果目录复现 Phase 3 全部 3 张高清中文图表 (fig9..fig11)
+│   └── plot_phase4_figures.py             # 一键从 phase4_* 结果目录复现 Phase 4 全部 3 张高清中文图表 (fig12..fig14)
 ├── docs/
-│   ├── figures/                           # 11 张 220-DPI 中文分析图 (fig1..fig11)
+│   ├── figures/                           # 14 张 220-DPI 中文分析图 (fig1..fig14)
 │   ├── hardware_env/                      # 8×MTT S4000 硬件拓扑矩阵、设备属性与 pip freeze 快照
-│   ├── bugs_and_upstream_prs.md           # 12 个底层软硬件缺陷深度分析与上游 PR-1/PR-2 拆分提交指南
-│   └── interview_prep_cn.md               # 终版中文简历写法、面试话术、18 道高频深挖题与吸收计划
-├── configs/vllm_moe/                      # MTT S4000 Qwen3-30B-A3B FusedMoE Triton 配置 (E=16..24)
-├── results/s4000_8gpu/                    # 全部 8 卡真机原始 CSV/JSON 指标（含 phase2/、phase3_3d_usp/、phase3_l2_kv/、phase3_drift/）
+│   ├── bugs_and_upstream_prs.md           # 15 个底层软硬件缺陷深度分析与上游 PR-1/PR-2/PR-3 拆分提交指南
+│   └── interview_prep_cn.md               # 终版中文简历写法、面试话术、22 道高频深挖题与吸收计划
+├── configs/
+│   ├── vllm_moe/                          # MTT S4000 Qwen3-30B-A3B FusedMoE Triton 配置 (E=16..24,N=768 + E=128,N=96/192)
+│   └── vllm_moe_ernie45/                  # MTT S4000 ERNIE-4.5-21B-A3B-PT FusedMoE Triton 配置 (E=8/10,N=1536)
+├── results/s4000_8gpu/                    # 全部 8 卡真机原始 CSV/JSON 指标（含 phase2/、phase3_*/、phase4_boundary_kv/、phase4_ernie45/）
 ├── patches/
 │   ├── vllm_029_topo_eplb.patch           # 1,582 行 vLLM 0.29.1.musa 实装补丁（11 文件，零改动 base_router.py）
+│   ├── vllm_029_musa_kv_offload_musart.patch  # 2 行 vLLM V1 CPU KV Offload MUSA musart 补丁（解锁 4.99× 复访 TTFT）
 │   └── vllm_topo_eplb_design.md           # 上游 vLLM PR 最小侵入架构设计说明
 ├── src/topo_moe_ep/
 │   ├── vllm_eplb_topo.py                  # TopologyAwareEplbPolicy + 匈牙利迁移匹配 + CRAFT 预算分配
@@ -395,21 +473,24 @@ topo-moe-ep/
 │   ├── 06_bench_3d_and_usp.py             # Phase 3：Qwen3-8B/14B 3D 1F1B 并行与 16K–128K Hybrid USP 基准
 │   ├── 07_bench_l2_kv_offload.py          # Phase 3：L2 KV 交叉点、1/4/8 卡主机竞争与多轮 Agent/RAG 重放基准
 │   ├── 08_bench_vllm_drift_curve.py       # Phase 3：真实 vLLM 0.29.1 15 分钟三阶段领域漂移自愈评测
+│   ├── 09_bench_ernie45_cross_arch.py     # Phase 4：ERNIE-4.5-21B-A3B-PT 跨架构 4 方案泛化基准
+│   ├── 10_bench_vllm_tp_ep_and_kv_offload.py  # Phase 4：10A TP8/TP4×DP2/DP8+EP8 并行边界 & 10B 原生 V1 CPU KV Offload
 │   └── phase2/                            # Phase 2 真实 vLLM Serving 压测矩阵、集成单测与 MCCL 协议扫描脚本
-└── tests/                                 # 26 项 CPU 单元测试（覆盖 Topo-EPLB、源感知路由、3D/USP 与 L2 KV/漂移统计）
+└── tests/                                 # 33 项 CPU 单元测试（覆盖 Topo-EPLB、源感知路由、3D/USP、L2 KV/漂移与 Phase 4 跨架构/边界）
 ```
 
 ---
 
 ## 快速复现指南
 
-### 1. 本地 CPU 单元测试与全部 11 张图表复现（无需 GPU）
+### 1. 本地 CPU 单元测试与全部 14 张图表复现（无需 GPU）
 
 ```bash
 pip install -e ".[dev]"
 pytest -v
 python analysis/plot_all_figures.py
 python analysis/plot_phase3_figures.py
+python analysis/plot_phase4_figures.py
 ```
 
 ### 2. 8 卡 MTT S4000 端到端实验与真实 `vLLM 0.29.1` 补丁复现
@@ -466,13 +547,21 @@ torchrun --nproc_per_node=8 benchmarks/07_bench_l2_kv_offload.py \
 python benchmarks/08_bench_vllm_drift_curve.py \
     --phase-duration-s 300 --concurrency 64 \
     --out-dir results/s4000_8gpu/phase3_drift
+
+# 11. Phase 4：8 卡 vLLM 并行选型边界（10A）与原生 V1 CPU KV Offload（10B，先打 2 行 musart 补丁）
+cd /usr/local/lib/python3.10/dist-packages && patch -p1 < /path/to/topo-moe-ep/patches/vllm_029_musa_kv_offload_musart.patch
+python benchmarks/10_bench_vllm_tp_ep_and_kv_offload.py --mode tp_ep --out-dir results/s4000_8gpu/phase4_boundary_kv
+python benchmarks/10_bench_vllm_tp_ep_and_kv_offload.py --mode kv_offload --out-dir results/s4000_8gpu/phase4_boundary_kv
+
+# 12. Phase 4：ERNIE-4.5-21B-A3B-PT 跨架构 4 方案泛化评测（需等权调优配置 configs/vllm_moe_ernie45/）
+python benchmarks/09_bench_ernie45_cross_arch.py --out-dir results/s4000_8gpu/phase4_ernie45
 ```
 
 ---
 
 ## 延伸阅读
 
-- **12 个底层软硬件缺陷与上游 PR-1/PR-2 拆分蓝图**：[docs/bugs_and_upstream_prs.md](docs/bugs_and_upstream_prs.md)
-- **vLLM 0.29.1 源码级标准补丁（1,582 行）与设计文档**：[patches/vllm_029_topo_eplb.patch](patches/vllm_029_topo_eplb.patch) / [patches/vllm_topo_eplb_design.md](patches/vllm_topo_eplb_design.md)
-- **终版中文简历写法、18 道高频深挖题与吸收手册**：[docs/interview_prep_cn.md](docs/interview_prep_cn.md)
-- **配套开源项目 — 8 卡双 Switch 训推分离 GRPO 强化学习系统**：[disagg-grpo-sys](https://github.com/ji096929/disagg-grpo-sys)
+- **15 个底层软硬件缺陷与上游 PR-1/PR-2/PR-3 拆分蓝图**：[docs/bugs_and_upstream_prs.md](docs/bugs_and_upstream_prs.md)
+- **vLLM 0.29.1 源码级标准补丁（1,582 行 Topo-EPLB + 2 行 `musart` CPU KV Offload）与设计文档**：[patches/vllm_029_topo_eplb.patch](patches/vllm_029_topo_eplb.patch) / [patches/vllm_029_musa_kv_offload_musart.patch](patches/vllm_029_musa_kv_offload_musart.patch) / [patches/vllm_topo_eplb_design.md](patches/vllm_topo_eplb_design.md)
+- **终版中文简历写法、22 道高频深挖题与吸收手册**：[docs/interview_prep_cn.md](docs/interview_prep_cn.md)
+- **配套开源项目 — 8 卡双 Switch 活体双引擎（`vLLM V1 + FSDP2`）训推分离 GRPO 系统**：[disagg-grpo-sys](https://github.com/ji096929/disagg-grpo-sys)

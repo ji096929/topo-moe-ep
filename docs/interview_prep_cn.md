@@ -233,6 +233,7 @@
   1. **为什么严禁全量 `pin_memory()`**：容器内若把上百 GiB L2 KV 直接设为 Pinned Memory，会永久锁定物理页无法换出，极易触发 cgroup OOM 或宿主机内核抖动（此前在 DCP 实验已踩过此坑）。我们的 `HostL2KVCachePool` 把热 L2 数据存在常规可分页 DDR5 主机内存中（支持百 GiB 级容量），仅维护 **`256 MiB/卡` 固定 4 槽锁页环形池（`PinnedRingBuffer`）** 作为 H2D/D2H 中转站，靠多线程 `memcpy` + 异步 DMA 拷贝流 + `Event` 槽位栅栏实现零溢出、零 Torn Read 流式搬运。
   2. **逐层流水掩盖（Layer-Pipelined Async Restore）如何带来 `38.34× / 25.69×` 提速**：同步恢复必须等全部 36/48 层 KV 搬回显存后才启动后缀计算（32K 下 8B 为 `724.1 ms`）；异步逐层流水在独立 H2D 流提前预取第 `L+1` 层 KV，主计算流并行计算第 `L` 层后缀 Attention+MLP，把 32K 下 8B 总耗时压至 **`396.2 ms`**（掩盖 **`45.3%`** 搬运开销，逼近 `333.9 ms` GPU L1 命中理论极限），较 `15,190.8 ms` 全量重算提速 **`38.34×`**（30B-A3B 为 **`25.69×`**）；在 32 会话×3 轮（4× 超订）Agent/RAG 重放中，将重访 TTFT P99 分别削减 **`-88.8%`**（8B）与 **`-80.4%`**（30B-A3B）。
   3. **诚实解释 `Qwen3-30B-A3B` 的 `1.93–3.44` 后缀输出差异**：我们在测试中同时校验了“恢复后的 KV 张量”和“后缀前向输出”。全部 14 组测试中，同步与异步恢复后的 KV 张量本身 **`MaxAbsDiff = 0.0`（100% 位级一致）**；稠密模型 `Qwen3-8B` 后缀输出也是 `0.0`。唯独 `Qwen3-30B-A3B` 存在 1 ULP 级差异，定位根因是 MoE 散射归约使用的 `index_add_` 在 BF16 下存在并行原子累加顺序非确定性（且深层激活幅值较大，1 ULP 对应约 `1–3` 绝对值），这恰恰体现了严谨区分“系统传输正确性”与“底层算子非确定性”的工程素养。
+  4. **单卡权重复用口径主动说明**：针对单卡 48 GiB 显存承载完整 48 层 `Qwen3-30B-A3B`（全参约 60 GB）的问题，须主动说明：`07_bench_l2_kv_offload.py` 在单卡交叉点评测中让计算层复用 `unique_weight_layers=4` 组独立层权重（30B-A3B 同步采用 EP=8 本地 16 专家取模映射 `topk_ids % 16`），但为全部 36/48 层分配**完整独立的 KV Cache 张量（`32K` 下 `4,608 / 3,072 MiB`）**并严格保持逐层真实 Active FLOPs（CSV/JSON 的 `unique_weight_layers` 字段已显式记录），确保计算负载与 L2 KV 搬运体量均无缩水。
 
 ---
 
@@ -252,7 +253,7 @@
 - **考察点**：线上动态稳态控制（窗口大小、重排间隔、平滑收敛、停顿代价）的系统直觉与数据自洽分析能力。
 - **离线证据**：`results/s4000_8gpu/phase3_drift/08_vllm_drift_timeseries.csv`、`08_vllm_drift_rebalance_events.csv`、`08_vllm_drift_summary.json`、`docs/figures/fig11_vllm_drift_self_healing.png`。
 - **满分作答要点**：
-  1. **漂移冲击与阶梯自愈全过程**：压测固定 `C=64, 1024×128`，设置 `eplb_window=192, step_interval=96`。`0–300 s`（代码+数学）稳态下 `Topo-EPLB` 跨 Switch 路由保持在 `27.3%` 左右（`Default` 为 `48.4%`）；`t=300 s` 突发切换至中英文长文后，旧布局与新领域热点专家失配，跨 Switch 占比短暂抬头至 **`38.34%`**（仍大幅低于 `Default` 的 `51.06%`）；待滑动窗口吸纳新领域路由统计，第 #2 次重排（`t=382.8 s`）立刻将其拉回 **`32.43%`**，第 #3 次重排（`t=500.8 s`）进一步收口至 **`30.13%`**，切入 Phase 3 后经第 #4 次重排压至 **`25.40%`**。全程 `Default-EPLB` 毫无感知，跨 Switch 始终平直在 `49.32%`。
+  1. **漂移冲击与阶梯自愈全过程**：压测固定 `C=64, 1024×128`，设置 `eplb_window=192, step_interval=96`。`0–300 s`（代码+数学）稳态下 `Topo-EPLB` 跨 Switch 路由保持在 `27.3%` 左右（`Default` 为 `48.4%`）；`t=300 s` 突发切换至中英文长文后，旧布局与新领域热点专家失配，跨 Switch 占比短暂抬头至 **`38.34%`**（仍大幅低于 `Default` 的 `51.06%`）；待滑动窗口吸纳新领域路由统计，第 3 次重排（Phase 2 第 1 次，`t=382.8 s`）立刻将其拉回 **`32.43%`**，第 4 次重排（Phase 2 第 2 次，`t=500.8 s`）进一步收口至 **`30.13%`**，切入 Phase 3 后经第 5 次重排（Phase 3 第 1 次，`t=635.8 s`）压至 **`25.40%`**。全程 `Default-EPLB` 毫无感知，跨 Switch 始终平直在 `49.32%`。
   2. **停顿减半（`11.73 s → 5.86 s`, `-50.0%`）的底层原因**：`vLLM` 同步重排的停顿时间正比于跨卡权重拷贝量（特别是跨慢速 Switch 边界的专家迁移量）。`Default-EPLB` 每次按全局负载重新贪心装箱，几乎打乱全部槽位，导致单次同步重排停顿高达 `10.44–14.30 s`（15 s 窗口 ITL P99 尖峰飙至 **`15.45 s`**）；而 `Topo-EPLB` 在规划新布局后执行**匈牙利最大权重槽包匹配 + 卡内原位槽位复用**，最大化保留已有物理专家，单次停顿降至 **`5.02–7.17 s`**（最高尖峰压至 `8.35 s`，降 **`-46.0%`**），900 s 内净省 **`35.18 s`** 服务冻结时间，全局 ITL P99 直降 **`-39.5%`**（`10.22 → 6.18 s`）。
   3. **为何 Phase 3 吞吐优势跃升至 `+18.25%`**：前两阶段各恰好完成 `128` 个请求（受 `C=64` 整批波次边界影响），而 `Topo-EPLB` 每次重排少冻结 `~5.9 s`，在 900 s 窗口末尾比 `Default` 多完整吞下近半个并发波次（Phase 3 完成 **`128` vs `107` 请求**，总完成 `384` vs `363` 请求），直接兑现 **`+18.25%`** 的 Phase 3 有效输出吞吐与 **`+5.79%`** 全程吞吐增益。
 
@@ -267,10 +268,10 @@
 | **Day 1** | 硬件屋顶线 + MCCL 协议剖析 | 精读 `README.md` 第 1–2、9 节与 `fig1`/`fig8`，能白板推导 BusBW 公式（$\frac{2(N-1)}{N}$ vs $\frac{N-1}{N}$）、讲清 `2.46×` 断崖与 `MCCL_PROTO=Simple` 锁定取证链 |
 | **Day 2** | `TopologyAwareEplbPolicy` 与 `vLLM` 补丁精读 | 通读 `src/topo_moe_ep/vllm_eplb_topo.py` 与 `patches/vllm_029_topo_eplb.patch`（`topology_aware.py` + `mccl_all2all.py`），讲清跨 Switch 覆盖、匈牙利复用与去重 P2P 派发 |
 | **Day 3** | `SourceAwareReplicaMapper` 与零 Kernel 改动 LUT | 通读 `source_aware_router.py`、`eplb_state.py` 补丁 hunk 与 `test_vllm_patch_integration.py`，3 分钟白板推导 `2+1` 过亲和反例、三层注水 `locality_cap` 与 64 槽多重集 LUT |
-| **Day 4** | 全部 9 份 Perfetto Trace 实战复盘 | 在浏览器打开 `ui.perfetto.dev`，亲手载入离线包 `e:\files\ai_infra\s4000_deliverables\` 下全部 **9 份** `.json.gz`（含 `phase2_results/traces/` 2 份 `*_simple.json.gz`），亲眼定位 `mccl_exposed -47.5%`、TBO 零重叠和 `PROTO=Simple` 下仍跑 `RING_LL` |
-| **Day 5** | Async DCP 与 12 个底层 Bug 排障复盘 | 精读 `fsdp_dcp_audit.py` 的 `MusaPinnedAsyncStager` 与 `docs/bugs_and_upstream_prs.md` 全部 12 项缺陷，能清晰画出双缓冲环形锁页池时序图并复述 5 个 `vllm-musa` 线上排障故事 |
-| **Day 6** | 13 道灵魂题全真录音模拟 | 不看稿，按本文第三节 13 道题逐题录音作答（每题控制在 2 分钟内，说出原理 + 精准数字 + 边界反例，重点练熟 Q11–Q13 真实 Serving 与协议取证），回听纠偏 |
-| **Day 7** | 简历定稿 + 开源门面与上游 PR 准备 | 按本文第一节终版完全体更新正式简历，检查 GitHub 仓库 8 张图表展示与 `vllm_029_topo_eplb.patch`，准备投递与 PR-1/PR-2 提交 |
+| **Day 4** | 全部 11 份 Perfetto Trace 实战复盘 | 在浏览器打开 `ui.perfetto.dev`，亲手载入离线包 `e:\files\ai_infra\s4000_deliverables\` 下本仓库全部 **11 份** `.json.gz`（含 `phase2_results/traces/` 2 份 `*_simple.json.gz` 与 `phase3_results/traces/` 2 份 64K USP Trace；若含 `disagg-grpo-sys` 的 GRPO Trace 共 **12 份**），亲眼定位 `mccl_exposed -47.5%`、TBO 零重叠、`PROTO=Simple` 下仍跑 `RING_LL` 与 `hybrid_usp_4x2` 同域 AlltoAll 加速 |
+| **Day 5** | Async DCP、Phase 3 拓展与 12 个底层 Bug 排障复盘 | 精读 `fsdp_dcp_audit.py` 的 `MusaPinnedAsyncStager`、`l2_kv_offload.py` 逐层异步卸载与 `docs/bugs_and_upstream_prs.md` 全部 12 项缺陷，能清晰画出固定环形锁页池时序图并复述 5 个 `vllm-musa` 线上排障故事 |
+| **Day 6** | 18 道深挖题全真录音模拟 | 不看稿，按本文第三节全部 **18 道** 深挖题逐题录音作答（每题控制在 2 分钟内，说出原理 + 精准数字 + 边界反例，重点练熟 Q11–Q18 真实 Serving、协议取证、3D/USP、L2 KV 卸载与 900 s 漂移自愈），回听纠偏 |
+| **Day 7** | 简历定稿 + 开源门面与上游 PR 准备 | 按本文第一节终版完全体更新正式简历，检查 GitHub 仓库全部 **11 张高清中文图表**（`fig1..fig11`）展示与 `vllm_029_topo_eplb.patch`，准备投递与 PR-1/PR-2 提交 |
 
 ### 自有 `jh120`（4×RTX 6000D Blackwell）接力与上游 PR 行动清单
 

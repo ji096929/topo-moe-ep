@@ -537,12 +537,12 @@ def plot_fig11_vllm_drift_self_healing() -> None:
     for s0, s1, _, title_p in phase_bands:
         ax1.text((s0 + s1) / 2, 57.0, title_p, ha="center", va="center", fontsize=9.0, fontweight="bold", color="#334155")
 
-    # Annotate drift spike & self-healing after t=300s
-    e2 = ev_topo.iloc[2]  # trigger ~382.8s: before 38.34 -> after 32.43
-    e3 = ev_topo.iloc[3]  # trigger ~500.8s: before 31.48 -> after 30.13
-    e4 = ev_topo.iloc[4]  # trigger ~635.8s: before 29.95 -> after 25.40
+    # Annotate drift spike & self-healing after t=300s (0-based event_idx 2/3/4 = 3rd/4th/5th rebalances)
+    e2 = ev_topo.iloc[2]  # 3rd rebalance (Phase 2 #1), trigger ~382.8s: before 38.34 -> after 32.43
+    e3 = ev_topo.iloc[3]  # 4th rebalance (Phase 2 #2), trigger ~500.8s: before 31.48 -> after 30.13
+    e4 = ev_topo.iloc[4]  # 5th rebalance (Phase 3 #1), trigger ~635.8s: before 29.95 -> after 25.40
     ax1.annotate(
-        f"领域切换触发漂移峰值 {e2['cross_sw_assign_before_pct']:.1f}%\n→ #2 重排回落至 {e2['cross_sw_assign_after_pct']:.1f}%\n→ #3 回落至 {e3['cross_sw_assign_after_pct']:.1f}%",
+        f"领域切换触发漂移峰值 {e2['cross_sw_assign_before_pct']:.1f}%\n→ 第 3 次重排回落至 {e2['cross_sw_assign_after_pct']:.1f}%\n→ 第 4 次回落至 {e3['cross_sw_assign_after_pct']:.1f}%",
         xy=(e2["trigger_elapsed_s"], e2["cross_sw_assign_before_pct"]),
         xytext=(335, 19.5),
         ha="left",
@@ -554,7 +554,7 @@ def plot_fig11_vllm_drift_self_healing() -> None:
         zorder=7,
     )
     ax1.annotate(
-        f"Phase 3 #4 重排后\n压至 {e4['cross_sw_assign_after_pct']:.1f}%",
+        f"Phase 3 第 5 次重排后\n压至 {e4['cross_sw_assign_after_pct']:.1f}%",
         xy=(e4["finish_elapsed_s"], e4["cross_sw_assign_after_pct"]),
         xytext=(685, 18.8),
         ha="left",

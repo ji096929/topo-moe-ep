@@ -917,6 +917,16 @@ def run_3d_parallel_benchmark(
         step_times_ms.append((time.perf_counter() - t0) * 1e3)
 
     mean_step_ms = sum(step_times_ms) / max(len(step_times_ms), 1)
+    if dist.is_initialized() and world_size > 1:
+        loss_t = torch.tensor(
+            [last_loss if stage.is_last else 0.0, 1.0 if stage.is_last else 0.0],
+            dtype=torch.float32,
+            device=device,
+        )
+        dist.all_reduce(loss_t, op=dist.ReduceOp.SUM)
+        last_loss = float((loss_t[0] / loss_t[1].clamp_min(1.0)).item())
+    if not math.isfinite(last_loss):
+        raise RuntimeError(f"3D 并行训练出现非有限 loss: {last_loss} (mode={mode})")
     global_bsz = topo.dp_size * num_microbatches_per_dp * micro_batch_size
     tokens_per_step = global_bsz * seq_len
     tok_s = tokens_per_step / max(mean_step_ms / 1e3, 1e-9)
@@ -1138,27 +1148,43 @@ def _probe_fast_sdpa_lse_backend(device: torch.device, dtype: torch.dtype) -> st
     q_t = torch.randn(1, 2, 16, 64, device=device, dtype=dtype)
     k_t = torch.randn(1, 2, 16, 64, device=device, dtype=dtype)
     v_t = torch.randn(1, 2, 16, 64, device=device, dtype=dtype)
-    ref_out, ref_lse = _tiled_sdpa_with_lse(q_t, k_t, v_t, is_causal=True, q_tile=16, kv_tile=16)
+    ref_out_c, ref_lse_c = _tiled_sdpa_with_lse(q_t, k_t, v_t, is_causal=True, q_tile=16, kv_tile=16)
+    ref_out_f, ref_lse_f = _tiled_sdpa_with_lse(q_t, k_t, v_t, is_causal=False, q_tile=16, kv_tile=16)
 
-    for cand in ("flash_aten", "efficient_aten"):
+    cands = (
+        ("flash_musa", "flash_aten", "efficient_aten")
+        if device.type == "musa"
+        else ("flash_aten", "efficient_aten")
+    )
+    for cand in cands:
         try:
-            if cand == "flash_aten":
-                res = torch.ops.aten._scaled_dot_product_flash_attention(
-                    q_t, k_t, v_t, dropout_p=0.0, is_causal=True
-                )
-                out_c, lse_c = res[0], res[1]
-            else:
-                res = torch.ops.aten._scaled_dot_product_efficient_attention(
-                    q_t, k_t, v_t, attn_bias=None, compute_log_sumexp=True, dropout_p=0.0, is_causal=True
-                )
-                out_c, lse_c = res[0], res[1]
-            if lse_c.ndim == 3:
-                lse_c = lse_c.unsqueeze(-1)
-            # 某些实现会对 lse 长度做对齐 padding，裁回真实 L_q
-            lse_c = lse_c[:, :, : q_t.shape[2], :]
-            out_err = float((out_c.float() - ref_out.float()).abs().max().item())
-            lse_err = float((lse_c.float() - ref_lse.float()).abs().max().item())
-            if out_err < 2e-2 and lse_err < 2e-2:
+            ok = True
+            for is_c, ref_out, ref_lse in ((True, ref_out_c, ref_lse_c), (False, ref_out_f, ref_lse_f)):
+                if cand == "flash_musa":
+                    res = torch.ops.aten._scaled_dot_product_attention_flash_musa(
+                        q_t, k_t, v_t, None, 0.0, is_c
+                    )
+                    out_c, lse_c = res[0], res[1]
+                elif cand == "flash_aten":
+                    res = torch.ops.aten._scaled_dot_product_flash_attention(
+                        q_t, k_t, v_t, dropout_p=0.0, is_causal=is_c
+                    )
+                    out_c, lse_c = res[0], res[1]
+                else:
+                    res = torch.ops.aten._scaled_dot_product_efficient_attention(
+                        q_t, k_t, v_t, attn_bias=None, compute_log_sumexp=True, dropout_p=0.0, is_causal=is_c
+                    )
+                    out_c, lse_c = res[0], res[1]
+                if lse_c.ndim == 3:
+                    lse_c = lse_c.unsqueeze(-1)
+                # 某些实现会对 lse 长度做对齐 padding，裁回真实 L_q
+                lse_c = lse_c[:, :, : q_t.shape[2], :]
+                out_err = float((out_c.float() - ref_out.float()).abs().max().item())
+                lse_err = float((lse_c.float() - ref_lse.float()).abs().max().item())
+                if not (out_err < 2e-2 and lse_err < 2e-2):
+                    ok = False
+                    break
+            if ok:
                 _FLASH_LSE_PROBE_CACHE[key] = cand
                 return cand
         except Exception:
@@ -1233,9 +1259,17 @@ def block_sdpa_with_lse(
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """计算单个 KV 块的 `(out_fp32, lse_fp32)`：优先命中硬件 FlashAttention LSE，自动安全回退分块内核。"""
     backend = _probe_fast_sdpa_lse_backend(q.device, q.dtype)
+    if backend == "flash_musa":
+        res = torch.ops.aten._scaled_dot_product_attention_flash_musa(
+            q.contiguous(), k.contiguous(), v.contiguous(), None, 0.0, is_causal
+        )
+        out, lse = res[0].float(), res[1].float()
+        if lse.ndim == 3:
+            lse = lse.unsqueeze(-1)
+        return out, lse[:, :, : q.shape[2], :]
     if backend == "flash_aten":
         res = torch.ops.aten._scaled_dot_product_flash_attention(
-            q, k, v, dropout_p=0.0, is_causal=is_causal
+            q.contiguous(), k.contiguous(), v.contiguous(), dropout_p=0.0, is_causal=is_causal
         )
         out, lse = res[0].float(), res[1].float()
         if lse.ndim == 3:
@@ -1243,7 +1277,7 @@ def block_sdpa_with_lse(
         return out, lse[:, :, : q.shape[2], :]
     if backend == "efficient_aten":
         res = torch.ops.aten._scaled_dot_product_efficient_attention(
-            q, k, v, attn_bias=None, compute_log_sumexp=True, dropout_p=0.0, is_causal=is_causal
+            q.contiguous(), k.contiguous(), v.contiguous(), attn_bias=None, compute_log_sumexp=True, dropout_p=0.0, is_causal=is_causal
         )
         out, lse = res[0].float(), res[1].float()
         if lse.ndim == 3:

@@ -1,8 +1,8 @@
 # topo-moe-ep
 
-面向层级式多卡互联拓扑（以单机 8×MTT S4000 双 PCIe 5.0 Switch 4+4 拓扑为实测平台）的**拓扑感知专家并行负载均衡（Topo-EPLB）**、**负载均衡的源感知副本路由（Source-Aware Replica Routing）**、**真实 `vLLM 0.29.1.musa` 8 卡高并发在线 Serving 源码级实装**、**双微批通信计算重叠（TBO）与 MCCL 协议锁定实证**，以及 **MUSA 原生 FSDP2/HSDP + 环形锁页池 Async DCP 审计框架**。
+面向层级式多卡互联拓扑（以单机 8×MTT S4000 双 PCIe 5.0 Switch 4+4 拓扑为实测平台）的**拓扑感知专家并行负载均衡（Topo-EPLB）**、**负载均衡的源感知副本路由（Source-Aware Replica Routing）**、**真实 `vLLM 0.29.1.musa` 8 卡高并发在线 Serving 与 15 分钟连续领域漂移自愈实装**、**双 Switch 拓扑感知 3D 并行与 16K–128K Hybrid USP 上下文并行**、**985 GB 主机内存 L2 KV Cache 异步流水卸载系统**、**双微批通信计算重叠（TBO）与 MCCL 协议锁定实证**，以及 **MUSA 原生 FSDP2/HSDP + 环形锁页池 Async DCP 审计框架**。
 
-全部受控消融、真实 `vllm serve` 在线高并发评测、MCCL 协议扫描与 FSDP2/DCP 训练实验均在真实 8×MTT S4000（`mp_22` 架构，48 GiB GDDR6/卡）整机上基于真实 **Qwen3-30B-A3B**（48 层 128 专家）与 **Qwen3-8B**（36 层稠密模型）权重完成，并沉淀 **9 份完整 Perfetto Trace** 与 **12 项底层缺陷定位**。
+全部受控消融、真实 `vllm serve` 在线高并发与 900 s 领域漂移评测、3D/USP 并行、主机内存 L2 KV 卸载、MCCL 协议扫描与 FSDP2/DCP 训练实验均在真实 8×MTT S4000（`mp_22` 架构，48 GiB GDDR6/卡，985 GB DDR5 主机内存）整机上基于真实 **Qwen3-30B-A3B**（48 层 128 专家）、**Qwen3-14B**（40 层）与 **Qwen3-8B**（36 层）完成，沉淀 **11 份完整 Perfetto Trace**、**11 张 220-DPI 中文分析图** 与 **12 项底层缺陷定位**（配套训推分离 GRPO 独立仓库见 [disagg-grpo-sys](https://github.com/ji096929/disagg-grpo-sys)）。
 
 ---
 
@@ -18,6 +18,9 @@
 | **帕累托前沿与在线迁移** | 冗余槽位 `R=0→64`（`+0..+3.38 GB/卡`）跨 Switch 流量最高降 **`66.83%`**、吞吐达 **`1.182×`**（`b4s512`）；Domain A→B 在线迁移引入匈牙利槽位复用后，原位零拷贝槽位由 `88` 增至 **`1,826 / 7,680`（`20.75×`）**，48 层迁移仅 **`497.9 ms`**（`WDiff=0.0`），仅需 **`3.6 step`** 回本 | [moe48l_pareto_sweep.csv](results/s4000_8gpu/moe48l_pareto_sweep.csv) / [moe48l_online_migration.csv](results/s4000_8gpu/moe48l_online_migration.csv) |
 | **反直觉硬件与协议实证** | ① `mp_22` 双流 GEMM+MCCL 硬件重叠上限仅 **`6.1%–12.9%`**（与 `torch_musa` 禁用 `< mp_31` overlap 吻合），导致 12 层训练与 48 层推理 TBO 均为负收益（`0.64×–0.85×`）；② MCCL 2.11.4 在二进制层面强制锁定 `RING_LL`（即便显式设置 `MCCL_PROTO=Simple` 亦零变化），使 `2×4 HSDP` 净增 **`+3.54 s`**（2 步）跨 Switch `AllReduce`，端到端反比 8 卡 `FSDP2` 慢 **`+34.0%–35.2%`** | [mp22_dual_stream_overlap.csv](results/s4000_8gpu/mp22_dual_stream_overlap.csv) / [qwen8b_trace_breakdown.csv](results/s4000_8gpu/qwen8b_trace_breakdown.csv) / [qwen8b_mccl_proto_comparison.json](results/s4000_8gpu/phase2/qwen8b_mccl_proto_comparison.json) |
 | **91.56 GiB 原生 Async DCP 修复** | 定位并修复 PyTorch DCP 在 MUSA 下 `FileSystemWriter(thread_count=1)` 与 `DefaultStager(pin=True)` 双必崩问题；基于 **`512 MiB/卡` 固定环形锁页池 + `musa.Event` 写前守卫** 的 `MusaPinnedAsyncStager` 将前台触发停顿由 `10.96 s` 压至 **`48.3 ms`（降 `226.9×`）**、有效训练停顿压至 **`3.63 s`（降 `3.02×`）**，连续 10 步断点续训 **`MaxLossDiff = 0.0000000`** | [qwen8b_fsdp_dcp_final.json](results/s4000_8gpu/qwen8b_fsdp_dcp_final.json) / [docs/bugs_and_upstream_prs.md](docs/bugs_and_upstream_prs.md) |
+| **双 Switch 3D 并行与 16K–128K USP** | 3D 1F1B 并行中 `tp4_pp2_topo` 将 `Qwen3-8B/14B` 跨 Switch 流量由 `27.00/37.50 GiB` 砍至 **`0.50/0.625 GiB`（`-98.1%/-98.3%`）**，`tp2_pp2_dp2_1f1b` 吞吐达 **`2,243.2 / 1,438.3 tok/s`（`+22.5% / +9.0%`**，MFU `17.36% / 20.38% @76.26TF`）；`16K–128K` 上下文并行中 `hybrid_usp_4x2` 将 AlltoAll 在 `64K/128K` 提速 **`2.35× / 2.52×`**（精准匹配 `2.46×` 物理断崖），总耗时较 `ring_8` 快 **`1.53× / 1.51×`** 且 128K 与 `ulysses_8` 持平（`CosSim=0.999999`） | [06_3d_parallel_8b.csv](results/s4000_8gpu/phase3_3d_usp/06_3d_parallel_8b.csv) / [06_3d_parallel_14b.csv](results/s4000_8gpu/phase3_3d_usp/06_3d_parallel_14b.csv) / [06_hybrid_usp_16k_128k.csv](results/s4000_8gpu/phase3_3d_usp/06_hybrid_usp_16k_128k.csv) |
+| **985 GB 主机内存 L2 KV Cache 卸载** | 固定 **`256 MiB/卡`** 4 槽锁页环形池 + 逐层异步流水恢复在 `512..32K` 全区间跑赢重算：`32K` 下 `Qwen3-8B` 提速 **`38.34×`**（`15,190.8 → 396.2 ms`，流水掩盖 `45.3%`，`MaxDiff=0.0`），`Qwen3-30B-A3B` 提速 **`25.69×`**（`18,620.3 → 724.7 ms`，KV 位级误差 `0.0`）；实测 8 卡并发主机 DDR5 聚合恢复带宽饱和于 **`55–60 GB/s`**；32 会话×3 轮（4× 超订）重放中异步 L2 压降重访 TTFT P99 **`-88.8%`（8B） / `-80.4%`（30B-A3B）** | [07_l2_kv_crossover.csv](results/s4000_8gpu/phase3_l2_kv/07_l2_kv_crossover.csv) / [07_l2_kv_multi_gpu_contention.csv](results/s4000_8gpu/phase3_l2_kv/07_l2_kv_multi_gpu_contention.csv) / [07_l2_kv_replay.csv](results/s4000_8gpu/phase3_l2_kv/07_l2_kv_replay.csv) |
+| **15 分钟连续在线领域漂移自愈** | 真实 8 卡 `vllm serve` (`Qwen3-30B-A3B, C=64, 1024×128`) 连续运行 900 s（`Code+Math → Zh+En → Mixed`，0 失败）：`Default-EPLB` 跨 Switch 路由始终平直 `49.32%`，**`Topo-EPLB`** 均值压至 **`28.73%`（`-20.59 pp`）** 并在 `t=300 s` 漂移冲击至 `38.34%` 后经重排自愈回落至 **`32.43% → 30.13%`**；6 次在线重排停顿均值减半 **`11.73 s → 5.86 s`（`-50.0%`）**，重排窗口最高 ITL P99 尖峰 **`-46.0%`**（`15.45 s → 8.35 s`），全局 ITL P99 **`-39.5%`**，总吞吐 **`+5.79%`**（Phase 3 **`+18.25%`**） | [08_vllm_drift_timeseries.csv](results/s4000_8gpu/phase3_drift/08_vllm_drift_timeseries.csv) / [08_vllm_drift_rebalance_events.csv](results/s4000_8gpu/phase3_drift/08_vllm_drift_rebalance_events.csv) / [08_vllm_drift_summary.json](results/s4000_8gpu/phase3_drift/08_vllm_drift_summary.json) |
 
 ---
 
@@ -282,6 +285,83 @@
 
 ---
 
+### 10. 双 Switch 拓扑感知 3D 并行（1F1B）与 16K–128K Hybrid USP 上下文并行（`06_bench_3d_and_usp.py`）
+
+将单机双 PCIe 5.0 Switch 拓扑感知原则延伸至稠密大模型 3D 并行训练与超长上下文注意力（`src/topo_moe_ep/parallel_3d_usp.py`），在 8×MTT S4000 上完成 `Qwen3-8B`（36 层）/`Qwen3-14B`（40 层）1F1B 流水并行与 `16K–128K` 上下文并行受控对比，并采集 2 份 64K Perfetto Trace（`06_usp_ulysses8_64k.trace.json.gz` 与 `06_usp_hybrid4x2_64k.trace.json.gz`）：
+
+![双Switch拓扑感知3D并行与16K-128K混合USP](docs/figures/fig9_3d_and_usp.png)
+
+1. **3D 并行（1F1B，`GBS=8, seq=1024`，[06_3d_parallel_8b.csv](results/s4000_8gpu/phase3_3d_usp/06_3d_parallel_8b.csv) / [06_3d_parallel_14b.csv](results/s4000_8gpu/phase3_3d_usp/06_3d_parallel_14b.csv)）**：
+
+| 模型 | 并行模式 | 步时 (ms) | 训练吞吐 (tok/s) | MFU (`@76.26TF`) | 跨 Switch 流量 (GiB) | 峰值显存 (GiB) | 关键机制说明 |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :--- |
+| **Qwen3-8B** (36L) | `tp4_pp2_blind` | 4,473.5 | 1,831.2 | 14.17% | 27.00 (`TP` 跨 Switch) | 13.45 | TP4 跨双 Switch 触发高频慢链路 |
+| **Qwen3-8B** (36L) | `tp4_pp2_topo` | 4,473.3 | 1,831.3 | 14.17% | **0.50 (`-98.1%`)** | 13.45 | TP4 锁入同 Switch MPB，仅剩轻量化 PP P2P |
+| **Qwen3-8B** (36L) | **`tp2_pp2_dp2_1f1b`** | **3,651.9** | **2,243.2 (`+22.5%`)** | **17.36%** | 28.19 (仅步末 DP) | 19.92 | 高频 TP2+PP2 全锁同 Switch，跨 Switch 仅步末 DP |
+| **Qwen3-14B** (40L) | `tp4_pp2_blind` | 6,206.6 | 1,319.9 | 18.70% | 37.50 (`TP` 跨 Switch) | 21.02 | TP4 跨 Switch 通信拖累更大模型步时 |
+| **Qwen3-14B** (40L) | `tp4_pp2_topo` | 5,977.9 | 1,370.4 (`+3.8%`) | 19.42% | **0.625 (`-98.3%`)** | 21.02 | TP4 锁同 Switch 在 14B 上直接兑现步时收益 |
+| **Qwen3-14B** (40L) | **`tp2_pp2_dp2_1f1b`** | **5,695.6** | **1,438.3 (`+9.0%`)** | **20.38%** | 52.12 (仅步末 DP) | 33.47 | 降低高频 TP 通信次数，取得全场最高 MFU |
+
+2. **16K–128K 上下文并行（8 卡 Qwen3 Attention，[06_hybrid_usp_16k_128k.csv](results/s4000_8gpu/phase3_3d_usp/06_hybrid_usp_16k_128k.csv)）**：
+
+| 序列长度 | `ulysses_8` 总耗时 / AlltoAll (ms) | `ring_8` 总耗时 (ms) | `hybrid_usp_4x2` 总耗时 / AlltoAll (ms) | AlltoAll 提速 (`4×2` vs `ulysses_8`) | 总耗时提速 (`4×2` vs `ring_8`) | 数值精度 (`CosSim`) |
+| :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| `16K` | 9.86 / 3.40 | 27.20 | 13.27 / **2.18** | `1.56×` | `2.05×` | `0.999999` |
+| `32K` | 27.11 / 5.64 | 53.15 | 30.81 / **2.93** | `1.93×` | `1.72×` | `0.999999` |
+| **`64K`** | 89.60 / 10.37 | 145.66 | 95.26 / **4.41** | **`2.35×` (`-57.5%`)** | **`1.53×`** | `0.999999` |
+| **`128K`** | 325.44 / 19.82 | 491.52 | **326.01 / 7.86** | **`2.52×` (`-60.3%`)** | **`1.51×`** | `0.999999` |
+
+> **工程洞察**：`hybrid_usp_4x2` 将 `AlltoAll` 严格限制在同 Switch 4 卡高速域内（`64K/128K` 提速 `2.35×/2.52×`，精确吻合硬件实测的 `2.46×` 物理断崖），跨 Switch 仅走 `Ring=2` 在线 Softmax 交换；在 `128K` 处总耗时（`326.01 ms`）与 `ulysses_8`（`325.44 ms`）几乎完全持平，较 `ring_8` 快 `1.51×`，且天然解除纯 Ulysses 受 GQA `num_kv_heads=8` 限制无法扩展至多机/更大世界规模的死穴。
+
+---
+
+### 11. 985 GB 主机内存 L2 KV Cache 异步流水卸载系统（`07_bench_l2_kv_offload.py`）
+
+针对多轮 Agent / RAG 长前缀反复命中的显存瓶颈，基于 `src/topo_moe_ep/l2_kv_offload.py` 构建了面向 985 GB DDR5 主机内存的 **L2 KV Cache 卸载引擎**：采用 **`256 MiB/卡` 固定 4 槽锁页环形池（Pinned Ring Buffer）+ 独立 H2D 拷贝流 + `Event` 逐层流水预取**，避免大块锁页耗尽容器内存，在真实 `Qwen3-8B`（36 层，144 KiB/tok）与 `Qwen3-30B-A3B`（48 层 MoE，96 KiB/tok）上完成全套交叉点、多卡竞争与多轮重放实测：
+
+![985GB主机内存L2_KV卸载交叉点与多卡竞争](docs/figures/fig10_l2_kv_offload.png)
+
+1. **`512..32K` Prefill 重算 vs L2 同步/异步逐层流水恢复交叉点（后缀 `256` tokens，[07_l2_kv_crossover.csv](results/s4000_8gpu/phase3_l2_kv/07_l2_kv_crossover.csv)）**：
+
+| 模型 | 前缀长度 | KV 体积 (MiB) | 全量重算 (ms) | GPU L1 命中 (ms) | 同步 L2 恢复 (ms) | 异步逐层流水 L2 (ms) | 流水掩盖增益 | 异步 L2 提速 | KV 位级误差 |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| `Qwen3-8B` | `4K` | 576.0 | 1,192.5 | 144.2 | 190.5 | **152.6** | `+19.9%` | **`7.81×`** | `0.0` |
+| `Qwen3-8B` | `8K` | 1,152.0 | 2,532.9 | 171.5 | 252.1 | **180.2** | `+28.5%` | **`14.06×`** | `0.0` |
+| `Qwen3-8B` | `16K` | 2,304.0 | 5,879.1 | 226.6 | 381.6 | **239.3** | `+37.3%` | **`24.57×`** | `0.0` |
+| **`Qwen3-8B`** | **`32K`** | **4,608.0** | **15,190.8** | **333.9** | 724.1 | **396.2** | **`+45.3%`** | **`38.34×`** | **`0.0`** |
+| `Qwen3-30B-A3B` | `4K` | 384.0 | 1,606.9 | 343.0 | 396.3 | **366.0** | `+7.6%` | **`4.39×`** | `0.0` |
+| `Qwen3-30B-A3B` | `16K` | 1,536.0 | 7,252.3 | 447.2 | 584.9 | **478.7** | `+18.1%` | **`15.15×`** | `0.0` |
+| **`Qwen3-30B-A3B`** | **`32K`** | **3,072.0** | **18,620.3** | **585.4** | 954.4 | **724.7** | **`+24.1%`** | **`25.69×`** | **`0.0`** |
+
+2. **多卡并发主机内存带宽竞争边界（[07_l2_kv_multi_gpu_contention.csv](results/s4000_8gpu/phase3_l2_kv/07_l2_kv_multi_gpu_contention.csv)）与 32 会话×3 轮（4× 超订）重放（[07_l2_kv_replay.csv](results/s4000_8gpu/phase3_l2_kv/07_l2_kv_replay.csv)）**：
+   - **真实硬件天花板实证**：单卡独占 H2D 恢复带宽达 `15.1–16.0 GB/s`，4 卡同 Switch 并发聚合达 `46.5–52.8 GB/s`（单卡 `12.1–13.5 GB/s`），但 **8 卡全机并发时整机聚合恢复带宽饱和于 `55.3–60.0 GB/s`**（单卡降至 `7.4–8.3 GB/s`，竞争降速 **`2.01×–2.16×`**），实证生产部署多卡 KV 卸载必须对并发 H2D 恢复做跨卡令牌桶限流。
+   - **多轮 Agent/RAG 重放收益**：在 `L1 = 8` 槽（`4.0×` 工作集超订）下，`gpu_prefix_cache_only` 重访 TTFT P99 分别高达 `1,374.4 ms`（8B）与 `1,899.1 ms`（30B-A3B）；启用固定 `256 MiB/卡` 锁页池的异步预取 L2 卸载后，L2 重访命中率达 **`95.3%`**（L2 峰值主机内存 `18.0 / 12.0 GiB`），重访 TTFT P99 分别降至 **`154.1 ms`（`-88.8%`，`8.92×`）** 与 **`371.6 ms`（`-80.4%`，`5.11×`）**。
+   - **诚实数值边界记录**：全部 14 组交叉点中，同步与异步恢复后的 KV Cache 张量均通过 **`MaxAbsDiff = 0.0` 位级一致性校验**；`Qwen3-8B` 稠密后缀输出亦为 `0.0`，而 `Qwen3-30B-A3B` 稀疏 MoE 后缀输出存在 `1.93–3.44`（大激活幅值下的 BF16 1 ULP）浮点次序差，根因为 MUSA 端 `index_add_` 原子累加非确定性，与 L2 KV 传输无关。
+
+---
+
+### 12. 真实 `vLLM 0.29.1` 15 分钟（900 s）连续在线领域漂移自愈实测（`08_bench_vllm_drift_curve.py`）
+
+为验证 `Topo-EPLB` 在真实生产流量突发切换场景下的动态自愈能力与尾延迟代价，在 8×MTT S4000 上对真实 `vllm serve`（`Qwen3-30B-A3B, EP=8, C=64, 1024×128, eplb_window=192, step_interval=96`）执行了 **15 分钟（900 s）连续不中断在线压测**：`0–300 s` 注入代码+数学，`300–600 s` 突切中英文长文，`600–900 s` 切为四领域混合，按 15 s 滚动窗口实时采集路由遥测与 TTFT/ITL（完整时序归档于 [08_vllm_drift_timeseries.csv](results/s4000_8gpu/phase3_drift/08_vllm_drift_timeseries.csv) 与 [08_vllm_drift_rebalance_events.csv](results/s4000_8gpu/phase3_drift/08_vllm_drift_rebalance_events.csv)）：
+
+![15分钟连续在线领域漂移自愈曲线](docs/figures/fig11_vllm_drift_self_healing.png)
+
+| 900 s 连续压测核心指标（`C=64, 1024×128`） | `vllm_mccl_default_eplb` | `vllm_mccl_topo_eplb` | 相对收益 (`Topo` vs `Default`) |
+| :--- | :---: | :---: | :---: |
+| 完成请求数 / 失败数 | 363 / **0** | **384 / 0** | **`+21` 请求（零失败）** |
+| 全局平均输出吞吐 (`tok/s`) | 51.51 | **54.49** | **`+5.79%`** |
+| Phase 3 混合域输出吞吐 (`tok/s`) | 61.92 | **73.22** | **`+18.25%`** |
+| 实时跨 Switch 路由占比均值 | 49.32% | **28.73%** | **`-20.59 pp`** |
+| 实时跨 Switch 物理 Wire 占比均值 | 56.66% | **43.16%** | **`-13.50 pp`** |
+| 6 次在线同步重排停顿均值 / 累计停顿 | 11.73 s / 70.36 s | **5.86 s / 35.18 s** | **`-50.0%`（停顿减半）** |
+| 重排窗口最高 ITL P99 尖峰 (ms) | 15,454.9 | **8,347.5** | **`-46.0%`** |
+| 全局 ITL P99 (ms) | 10,215.1 | **6,177.3** | **`-39.5%`** |
+| 稳态窗口 TTFT P99 均值 / 全局 TTFT P99 (ms) | 14,863.4 / 18,521.7 | **13,813.9** / 19,116.0 | 稳态 `-7.1%` / 全局 `+3.2%` |
+
+> **动态自愈机制实证**：`t=300 s` 从代码数学切换至中英文长文后，`Topo-EPLB` 的跨 Switch 路由短暂上冲至 `38.34%`（仍远低于 `Default-EPLB` 的 `51.06%`），随后在第 #2 次（`t=382.8 s`）与第 #3 次（`t=500.8 s`）在线重排后迅速自愈回落至 **`32.43% → 30.13%`**；进入 Phase 3 后进一步压至 **`25.40%`**。与此同时，匈牙利算法原位槽位复用将单次在线同步重排停顿由 `10.44–14.30 s` 直接砍半至 **`5.02–7.17 s`**，在 15 分钟内净省 **`35.18 s`** 服务冻结时间，驱动全局 ITL P99 骤降 **`39.5%`**。
+
+---
+
 ## 仓库目录结构
 
 ```text
@@ -289,14 +369,15 @@ topo-moe-ep/
 ├── README.md                              # 项目说明、核心实测图表与复现手册
 ├── pyproject.toml                         # 包配置与 pytest 依赖
 ├── analysis/
-│   └── plot_all_figures.py                # 一键从 results/s4000_8gpu/ 复现全部 8 张高清中文图表 (fig1..fig8)
+│   ├── plot_all_figures.py                # 一键从 results/s4000_8gpu/ 复现 Phase 1/2 全部 8 张高清中文图表 (fig1..fig8)
+│   └── plot_phase3_figures.py             # 一键从 phase3_* 结果目录复现 Phase 3 全部 3 张高清中文图表 (fig9..fig11)
 ├── docs/
-│   ├── figures/                           # 8 张 220-DPI 中文分析图 (fig1..fig8)
+│   ├── figures/                           # 11 张 220-DPI 中文分析图 (fig1..fig11)
 │   ├── hardware_env/                      # 8×MTT S4000 硬件拓扑矩阵、设备属性与 pip freeze 快照
 │   ├── bugs_and_upstream_prs.md           # 12 个底层软硬件缺陷深度分析与上游 PR-1/PR-2 拆分提交指南
-│   └── interview_prep_cn.md               # 终版中文简历写法、面试话术、13 道高频深挖题与 7 天吸收计划
+│   └── interview_prep_cn.md               # 终版中文简历写法、面试话术、18 道高频深挖题与吸收计划
 ├── configs/vllm_moe/                      # MTT S4000 Qwen3-30B-A3B FusedMoE Triton 配置 (E=16..24)
-├── results/s4000_8gpu/                    # 全部 8 卡真机原始 CSV/JSON 指标（含 phase2/ 在线 Serving 与协议扫描）
+├── results/s4000_8gpu/                    # 全部 8 卡真机原始 CSV/JSON 指标（含 phase2/、phase3_3d_usp/、phase3_l2_kv/、phase3_drift/）
 ├── patches/
 │   ├── vllm_029_topo_eplb.patch           # 1,582 行 vLLM 0.29.1.musa 实装补丁（11 文件，零改动 base_router.py）
 │   └── vllm_topo_eplb_design.md           # 上游 vLLM PR 最小侵入架构设计说明
@@ -305,23 +386,29 @@ topo-moe-ep/
 │   ├── source_aware_router.py             # SourceAwareReplicaMapper（三层注水 locality_cap + vLLM LUT）
 │   ├── workload_builder.py                # 真实混合领域语料构造与 48 层路由偏斜/漂移采集器
 │   ├── moe_ep8_engine.py                  # 8 卡 Qwen3-30B-A3B EP=8 引擎（48L 推理 + 12L 训练 + 在线迁移）
-│   └── fsdp_dcp_audit.py                  # 8 卡 Qwen3-8B FSDP2/HSDP + 512 MiB 环形锁页池 Async DCP 引擎
+│   ├── fsdp_dcp_audit.py                  # 8 卡 Qwen3-8B FSDP2/HSDP + 512 MiB 环形锁页池 Async DCP 引擎
+│   ├── parallel_3d_usp.py                 # 双 Switch 拓扑感知 3D 并行（1F1B）与 16K–128K Hybrid USP 上下文并行
+│   └── l2_kv_offload.py                   # 985 GB 主机内存 L2 KV Cache 卸载（256 MiB 锁页环形池 + 逐层流水预取）
 ├── benchmarks/
 │   ├── 01_mccl_roofline.py .. 05_bench_qwen8b_fsdp_dcp.py  # Phase 1 全套端到端评测与自动化调优脚本
+│   ├── 06_bench_3d_and_usp.py             # Phase 3：Qwen3-8B/14B 3D 1F1B 并行与 16K–128K Hybrid USP 基准
+│   ├── 07_bench_l2_kv_offload.py          # Phase 3：L2 KV 交叉点、1/4/8 卡主机竞争与多轮 Agent/RAG 重放基准
+│   ├── 08_bench_vllm_drift_curve.py       # Phase 3：真实 vLLM 0.29.1 15 分钟三阶段领域漂移自愈评测
 │   └── phase2/                            # Phase 2 真实 vLLM Serving 压测矩阵、集成单测与 MCCL 协议扫描脚本
-└── tests/                                 # 12 项 CPU 单元测试（覆盖反例、LUT 兼容、迁移与数值等价）
+└── tests/                                 # 26 项 CPU 单元测试（覆盖 Topo-EPLB、源感知路由、3D/USP 与 L2 KV/漂移统计）
 ```
 
 ---
 
 ## 快速复现指南
 
-### 1. 本地 CPU 单元测试与全部 8 张图表复现（无需 GPU）
+### 1. 本地 CPU 单元测试与全部 11 张图表复现（无需 GPU）
 
 ```bash
 pip install -e ".[dev]"
 pytest -v
 python analysis/plot_all_figures.py
+python analysis/plot_phase3_figures.py
 ```
 
 ### 2. 8 卡 MTT S4000 端到端实验与真实 `vLLM 0.29.1` 补丁复现
@@ -365,6 +452,19 @@ python benchmarks/phase2/run_vllm_serving_matrix.py --fresh
 # 7. MCCL 2.11.4 协议扫描与 36 层 Qwen3-8B 调参/Simple 对比验证
 bash benchmarks/phase2/run_b2_sweep.sh
 bash benchmarks/phase2/run_b2_qwen8b.sh
+
+# 8. Phase 3：双 Switch 3D 并行（8B/14B）与 16K–128K Hybrid USP 上下文并行
+torchrun --nproc_per_node=8 benchmarks/06_bench_3d_and_usp.py --task 3d --model-preset 8b
+torchrun --nproc_per_node=8 benchmarks/06_bench_3d_and_usp.py --task usp --seq-lens 16384 32768 65536 131072
+
+# 9. Phase 3：985 GB 主机内存 L2 KV Cache 卸载交叉点、多卡竞争与多轮重放
+torchrun --nproc_per_node=8 benchmarks/07_bench_l2_kv_offload.py \
+    --out-dir results/s4000_8gpu/phase3_l2_kv
+
+# 10. Phase 3：真实 vLLM 0.29.1 8 卡 15 分钟（900 s）连续领域漂移自愈曲线
+python benchmarks/08_bench_vllm_drift_curve.py \
+    --phase-duration-s 300 --concurrency 64 \
+    --out-dir results/s4000_8gpu/phase3_drift
 ```
 
 ---
@@ -373,4 +473,5 @@ bash benchmarks/phase2/run_b2_qwen8b.sh
 
 - **12 个底层软硬件缺陷与上游 PR-1/PR-2 拆分蓝图**：[docs/bugs_and_upstream_prs.md](docs/bugs_and_upstream_prs.md)
 - **vLLM 0.29.1 源码级标准补丁（1,582 行）与设计文档**：[patches/vllm_029_topo_eplb.patch](patches/vllm_029_topo_eplb.patch) / [patches/vllm_topo_eplb_design.md](patches/vllm_topo_eplb_design.md)
-- **终版中文简历写法、13 道高频深挖题与 7 天吸收手册**：[docs/interview_prep_cn.md](docs/interview_prep_cn.md)
+- **终版中文简历写法、18 道高频深挖题与吸收手册**：[docs/interview_prep_cn.md](docs/interview_prep_cn.md)
+- **配套开源项目 — 8 卡双 Switch 训推分离 GRPO 强化学习系统**：[disagg-grpo-sys](https://github.com/ji096929/disagg-grpo-sys)

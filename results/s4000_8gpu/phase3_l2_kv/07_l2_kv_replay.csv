@@ -1,0 +1,7 @@
+model,mode,num_sessions,turns_per_session,total_turns,prefix_len,suffix_len,l1_slots,oversubscription_ratio,l1_hits,l2_hits,recomputes,l1_hit_rate,l2_hit_rate,revisit_l2_hit_rate,ttft_p50_ms,ttft_p95_ms,ttft_p99_ms,revisit_ttft_p50_ms,revisit_ttft_p95_ms,revisit_ttft_p99_ms,effective_restore_gbs,eviction_offload_total_ms,l1_evictions,l2_peak_host_gib,pinned_peak_mib
+qwen3_8b,gpu_prefix_cache_only,32,3,96,4096,256,8,4.0,3,0,93,0.0312,0.0,0.0,1359.711,1371.437,1376.894,1346.821,1370.059,1374.413,0.0,0.0,85,0.0,256.0
+qwen3_8b,l2_cpu_offload_sync,32,3,96,4096,256,8,4.0,3,61,32,0.0312,0.6354,0.9531,191.984,1380.687,1389.911,184.071,219.607,222.461,13.5,3471.83,85,18.0,256.0
+qwen3_8b,l2_cpu_offload_async_prefetch,32,3,96,4096,256,8,4.0,3,61,32,0.0312,0.6354,0.9531,152.57,1379.808,1382.287,152.373,153.201,154.086,3.978,2370.04,85,18.0,256.0
+qwen3_30b_a3b,gpu_prefix_cache_only,32,3,96,4096,256,8,4.0,3,0,93,0.0312,0.0,0.0,1890.249,1896.793,1898.58,1890.214,1896.991,1899.064,0.0,0.0,85,0.0,256.0
+qwen3_30b_a3b,l2_cpu_offload_sync,32,3,96,4096,256,8,4.0,3,61,32,0.0312,0.6354,0.9531,414.919,1904.128,1915.519,395.074,416.711,417.385,7.105,2842.6,85,12.0,256.0
+qwen3_30b_a3b,l2_cpu_offload_async_prefetch,32,3,96,4096,256,8,4.0,3,61,32,0.0312,0.6354,0.9531,369.808,1911.326,1916.586,369.076,370.899,371.591,1.093,2677.66,85,12.0,256.0

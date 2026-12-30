@@ -1,0 +1,4 @@
+mode,model_preset,tp_size,pp_size,dp_size,num_layers,global_batch_size,seq_len,mean_step_ms,tokens_per_sec,achieved_tflops_per_gpu,mfu_100tf_pct,mfu_76_26tf_pct,theoretical_bubble_ratio,tp_cross_switch_mb,pp_cross_switch_mb,dp_cross_switch_mb,total_cross_switch_mb,peak_mem_gb
+tp4_pp2_blind,8b,4,2,1,36,8,1024,4473.472,1831.2,10.809,10.81,14.17,0.1111,27648.0,0.0,0.0,27648.0,13.447
+tp4_pp2_topo,8b,4,2,1,36,8,1024,4473.336,1831.3,10.809,10.81,14.17,0.1111,0.0,512.0,0.0,512.0,13.447
+tp2_pp2_dp2_1f1b,8b,2,2,2,36,8,1024,3651.883,2243.2,13.241,13.24,17.36,0.2,0.0,0.0,28870.0,28870.0,19.915

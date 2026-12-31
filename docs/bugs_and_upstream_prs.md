@@ -1,6 +1,6 @@
-# 8×MTT S4000 真机实测定位的 15 个底层缺陷与上游开源 PR/Issue 清单
+# 8×MTT S4000 真机实测定位的 16 个底层缺陷与上游开源 PR/Issue 清单
 
-本文档系统汇总在单机 8×摩尔线程 MTT S4000（`mp_22` 架构、驱动 `5.2.0-server`、`torch_musa 2.11.0.post1`、`MCCL 2.11.4`、`vllm 0.29.1.dev0.musa`、`PyTorch 2.11`）Phase 1 底层评测、Phase 2 真实 `vLLM 0.29.1` 8 卡高并发在线 Serving 改造与 Phase 4 原生 V1 CPU KV Offload / 跨架构 / 活体 `vLLM` 训推双引擎实测全过程中定位并实证的 **15 项真实底层缺陷与开源贡献素材**（Phase 1 底层栈 7 项 + Phase 2 `vllm-musa 0.29.1` 5 项 + Phase 4 V1/MUSA 内核栈 3 项）。每条均附现象、根因分析、源码文件与行号、对应离线日志证据及修复补丁/规避方案，文末附 [patches/vllm_029_topo_eplb.patch](../patches/vllm_029_topo_eplb.patch) 与 [patches/vllm_029_musa_kv_offload_musart.patch](../patches/vllm_029_musa_kv_offload_musart.patch) 的上游 PR 拆分提交指南。
+本文档系统汇总在单机 8×摩尔线程 MTT S4000（`mp_22` 架构、驱动 `5.2.0-server`、`torch_musa 2.11.0.post1`、`MCCL 2.11.4`、`vllm 0.29.1.dev0.musa`、`PyTorch 2.11`）Phase 1 底层评测、Phase 2 真实 `vLLM 0.29.1` 8 卡高并发在线 Serving 改造与 Phase 4–5.5 原生 V1 CPU KV Offload / 跨架构 / 活体 `vLLM` 训推双引擎与质量抽检全过程中定位并实证的 **16 项真实底层缺陷与开源贡献素材**（Phase 1 底层栈 7 项 + Phase 2 `vllm-musa 0.29.1` 5 项 + Phase 4–5.5 V1/MUSA 内核与分配器栈 4 项）。每条均附现象、根因分析、源码文件与行号、对应离线日志/独立最小复现验证证据及修复补丁/规避方案，文末附 [patches/vllm_029_topo_eplb.patch](../patches/vllm_029_topo_eplb.patch) 与 [patches/vllm_029_musa_kv_offload_musart.patch](../patches/vllm_029_musa_kv_offload_musart.patch) 的上游 PR 拆分提交指南。
 
 ---
 
@@ -12,7 +12,7 @@
 | 2 | `vllm-musa` / `S4000_ops` | 缺失调优配置 + 后端分发冲突 | 默认 MoE Triton 慢至 `12.29×`；开启 `use_mp22_fused_moe` 加载调优 JSON 直接非法访存崩溃 | [configs/vllm_moe/](../configs/vllm_moe/) / [s4000_moe_config_tuning.csv](../results/s4000_8gpu/s4000_moe_config_tuning.csv) |
 | 3 | `MooreThreads/torch_musa` | 算子反向正确性 Bug | `torch._grouped_mm` 反向遇 0-token 空专家残留脏梯度（`dw norm=39.20`），梯度余弦跌至 `0.0267` | [moe12l_train_gmm_seq128.json](../results/s4000_8gpu/moe12l_train_gmm_seq128.json) |
 | 4 | `muBLAS` (`torch_musa`) | BF16 反向 GEMM INT32 溢出 | `vocab × K × 4 ≥ 2³¹`（如 Qwen3-8B `lm_head`）反向直接 SIGSEGV 崩溃 | [fsdp_dcp_audit.py](../src/topo_moe_ep/fsdp_dcp_audit.py) |
-| 5 | `MCCL 2.11.4` (`torch_musa`) | 集合通信驱动双 Bug | `float64 ReduceOp.MAX` 恒返回 `1.000`；`all_to_all_single` 遇 0 分片报 `invalid argument` | [03_bench_moe_ablation.py](../benchmarks/03_bench_moe_ablation.py) |
+| 5 | `MCCL 2.11.4` (`torch_musa`) | 集合通信驱动双 Bug | `float64 ReduceOp.MAX` 恒返回 `1.000`；`all_to_all_single` 遇 0 分片报 `ProcessGroupMCCL.cpp:4898/4891 invalid argument` 并 `SIGABRT (-6)`（已独立 8 卡最小复现验证） | [03_bench_moe_ablation.py](../benchmarks/03_bench_moe_ablation.py) / 离线 `pr215_mccl_zero_split_repro.py` |
 | 6 | `pytorch/pytorch` + `torch_musa` | PyTorch DCP 在 MUSA 下双必崩 | 默认 `FileSystemWriter(thread_count=1)` 抛 `CheckpointException`；`DefaultStager(pin=True)` 缺 `cudart` 必崩 | [fsdp_dcp_audit.py](../src/topo_moe_ep/fsdp_dcp_audit.py) / [qwen8b_fsdp_dcp_final.json](../results/s4000_8gpu/qwen8b_fsdp_dcp_final.json) |
 | 7 | `MCCL 2.11.4` + `mp_22` 硬件栈 | 协议锁定与双流重叠天花板实证 | `MCCL_PROTO=Simple` 成本表掩码却二进制锁定 `RING_LL`，致 `2×4 HSDP` 反慢 `+34.0%–35.2%`；`mp_22` 双流重叠上限 `6.1%–12.9%` | [mccl_proto_sweep.csv](../results/s4000_8gpu/phase2/mccl_proto_sweep.csv) / [qwen8b_mccl_proto_comparison.csv](../results/s4000_8gpu/phase2/qwen8b_mccl_proto_comparison.csv) |
 | **8** | **`vllm-musa 0.29.1`** (`utils/nccl.py`) | **MUSA `libmccl.so` 自动发现缺失** | 未手动设置 `VLLM_NCCL_SO_PATH` 时 `find_nccl_library()` 直接抛 `ValueError` 启动失败 | [vllm_029_topo_eplb.patch](../patches/vllm_029_topo_eplb.patch) / [test_vllm_patch_integration.py](../benchmarks/phase2/test_vllm_patch_integration.py) |
@@ -20,9 +20,10 @@
 | **10** | **`vllm-musa 0.29.1`** (`triton_moe.py`) | **小 Batch `fused_moe_gemv` 忽略 `expert_map`** | `M ≤ 16` 解码路由至 S4000 GEMV，未初始化远端 EP 槽位，导致 EP=8 输出乱码/数值损坏 | [vllm_029_topo_eplb.patch](../patches/vllm_029_topo_eplb.patch) / 离线日志 `vllm_stock_no_eplb_eager.log` |
 | **11** | **`vllm-musa 0.29.1`** (`eplb_state.py` + 异步调度) | **MUSA 设备索引缺失 + Async EPLB 死锁** | `device.type == "cuda"` 漏判 MUSA；开启 `use_async=True` 在 `C=64/128` 对 Default 与 Topo 均必发跨进程死锁 | [vllm_029_topo_eplb.patch](../patches/vllm_029_topo_eplb.patch) / 离线日志 `vllm_bench_*_async_deadlock.log` |
 | **12** | **`vllm-musa 0.29.1` + `MCCL 2.11.4`** | **`ProcessGroupMCCL` 0 分片污染引发延迟崩溃** | MoE 动态 `AlltoAll` 触发 `ProcessGroupMCCL.cpp:4898 invalid argument`，继而在 `workspace.py` 爆 `MUSA error: operation not permitted` | [vllm_029_topo_eplb.patch](../patches/vllm_029_topo_eplb.patch) / 离线日志 `vllm_topo_mccl_a2a_test.log` |
-| **13** | **`vllm-musa 0.29.1`** (`v1/kv_offload/cpu/`) | **V1 CPU KV Offload 硬编码 `torch.cuda.cudart()`** | 启动 `--kv-offloading-backend native` 必崩（`exit 1`, `AttributeError: torch_musa has no cudart`）；2 行补丁改调 `musart` 后解锁 **`4.99×`** 复访 TTFT | [vllm_029_musa_kv_offload_musart.patch](../patches/vllm_029_musa_kv_offload_musart.patch) / [10b_vllm_kv_offload_patched.csv](../results/s4000_8gpu/phase4_boundary_kv/10b_vllm_kv_offload_patched.csv) |
+| **13** | **`vllm-musa 0.29.1`** (`v1/kv_offload/cpu/`) | **V1 CPU KV Offload 硬编码 `torch.cuda.cudart()`** | 启动 `--kv-offloading-backend native` 必崩（`exit 1`, `AttributeError: torch_musa has no cudart`）；独立验证 `musaHostRegister/Unregister = 0`，2 行补丁解锁 **`4.99×–7.46×`** 复访 TTFT 与 8 卡 `99.74%` 线性扩展 | [vllm_029_musa_kv_offload_musart.patch](../patches/vllm_029_musa_kv_offload_musart.patch) / [10b_vllm_kv_offload_patched.csv](../results/s4000_8gpu/phase4_boundary_kv/10b_vllm_kv_offload_patched.csv) / 离线 `bug13_musart_repro.py` |
 | **14** | **`vllm-musa 0.29.1`** (`flash_attn/vllm_interface.py`) | **`mp_22` MLA 路径忽略 `return_softmax_lse`** | 导致 `DeepSeek-V2-Lite` MLA 在 `mp_22` 无法正常返回 LSE 合并多块注意力，跨架构实验需选用标准 GQA-MoE（`ERNIE-4.5-21B-A3B-PT`） | Phase 4 跨架构预检实证 / [09_bench_ernie45_cross_arch.py](../benchmarks/09_bench_ernie45_cross_arch.py) |
-| **15** | **`vllm-musa 0.29.1`** (`flash_attn/vllm_interface.py`) | **默认 `block_size=16` 触发 `16%32!=0` 静默回退 Python 循环** | `mp_22` C++ `mp22_flash_attn_varlen_func` 仅支持 `page_size ∈ {32, 64}`；显式设 `block_size=32` 恢复原生 C++ 核获 **`18.5×–42×`** 加速 | 活体双引擎实证（`disagg-grpo-sys` `dual_engine.py:372`） |
+| **15** | **`vllm-musa 0.29.1`** (`flash_attn/vllm_interface.py`) | **默认 `block_size=16` 触发 `16%32!=0` 静默回退 Python 循环** | `flash_attn/vllm_interface.py:L581-587/L84-87/L605-614` 静默吞错回退 `flash_attn_varlen_ref`；单卡独立复现 `bs=32` vs `16` 提速 **`7.51×`（`12.63→94.84 tok/s`）**，活体大并发 GRPO 达 **`18.5×–42×`** | 活体双引擎实证（`disagg-grpo-sys` `dual_engine.py:372`） / 离线 `bug15_blocksize16_repro.py` |
+| **16** | **`torch_musa 2.11` + `vllm-musa 0.29.1`** | **`expandable_segments:True` 加载静默损坏显存权重** | 在 MTT S4000 上开启 `PYTORCH_MUSA_ALLOC_CONF=expandable_segments:True` 加载 `Qwen3-30B-A3B` 时，`L12.input_layernorm.weight` 由磁盘 `0.2471` 静默损坏为显存 **`2.102e37`**，全部输出退化为 `locklocklock...` / `!!!!`；禁用后 100% 恢复连贯输出 | [11b_quality_spotcheck.json](../results/s4000_8gpu/phase5_multi_gpu_kv/11b_quality_spotcheck.json) / 离线 `11b_quality_spotcheck{,_clean}.log` |
 
 ---
 
@@ -94,9 +95,10 @@
 - **现象**：跨 8 卡归约各卡峰值显存（`11.7 GB`）或权重校验最大误差（`0.0`）时，若传入 `dtype=torch.float64` 张量并调用 `dist.all_reduce(t, op=dist.ReduceOp.MAX)`，无论输入值为 `0.0` 还是 `11.7`，输出均**恒为 `1.000`**。
 - **修复**：归约张量改用 `torch.float32` 后准确返回真实最大值（已修复于 [benchmarks/03_bench_moe_ablation.py](../benchmarks/03_bench_moe_ablation.py) 及引擎全部跨卡归约路径）。
 
-### 5.2 `dist.all_to_all_single` 零分片触发 `ProcessGroupMCCL.cpp:4898 invalid argument`
-- **现象**：48 层在线权重迁移启用 `reuse_local=True`（跳过本卡对角线拷贝）后，发往本卡（`self -> self`）或无迁移需求卡对的 `split_size = 0`，直接触发 `ProcessGroupMCCL.cpp:4898 invalid argument`。
-- **修复**：在 [benchmarks/03_bench_moe_ablation.py](../benchmarks/03_bench_moe_ablation.py)（L297）中将跨卡权重迁移改为 `dist.batch_isend_irecv`，仅向 `count > 0` 且 `peer != rank` 的通信对提交 P2P 收发操作，实现 48 层 7,680 槽位零报错、位级精确（`WDiff = 0.0`）的 `497.9 ms` 在线迁移。
+### 5.2 `dist.all_to_all_single` 零分片触发 `ProcessGroupMCCL.cpp:4898/4891 invalid argument`（`SIGABRT`）
+- **现象**：48 层在线权重迁移启用 `reuse_local=True`（跳过本卡对角线拷贝）或稀疏 MoE 路由出现全零收/发卡时，空张量指针（`0x0`）搭配 `count=0` 传入 `mcclSend/mcclRecv`，直接触发 `ProcessGroupMCCL.cpp:4898` 与 `ProcessGroupMCCL.cpp:4891 invalid argument` 并以不可捕获的 **`SIGABRT (-6)`** 强杀进程。
+- **Phase 5.5 独立 8 卡最小复现实证**（离线脚本 `phase5_closer/repros/pr215_mccl_zero_split_repro.py` 及日志 `pr215_mccl_zero_split_repro.log`，`torch=2.11.0.post1, torch_musa=2.11.0.post1+b431668, MCCL 2.11.4`）：构造稀疏 8×8 MoE 分片矩阵（其中 Rank 0 `sum_recv=0, recv_ptr=0x0`、Rank 7 `sum_send=0, send_ptr=0x0`），Phase 1 调用 `dist.all_to_all_single` 立即复现 `ProcessGroupMCCL.cpp:4898` 与 `:4891 invalid argument` 及 `Signal 6 (SIGABRT)` 崩溃退出；Phase 2 在**完全相同矩阵**上改用跳过 0 分片的 `dist.batch_isend_irecv`，全 8 卡顺利通过且 **`Global MaxAbsDiff = 0.000000`**。
+- **修复**：在 [benchmarks/03_bench_moe_ablation.py](../benchmarks/03_bench_moe_ablation.py)（L297）及 `mccl_all2all.py` 中将跨卡通信改为仅向 `count > 0` 且 `peer != rank` 的通信对提交 P2P 收发操作，实现 48 层 7,680 槽位零报错、位级精确（`WDiff = 0.0`）的 `497.9 ms` 在线迁移（对应上游 `MooreThreads/torch_musa#215`）。
 
 ---
 
@@ -212,7 +214,8 @@
   else:
       result = torch.cuda.cudart().cudaHostRegister(base_ptr, region.total_size_bytes, 0)
   ```
-  （`shared_offload_region.py:314` 对应改调 `musaHostUnregister`）。打入补丁后，`Qwen3-8B` 24 会话×3 轮（`6144` 前缀、`3.86×` L1 超售）72/72 请求零错通过，复访 TTFT P50 由强基线 `2872.21 ms` 暴降至 **`575.68 ms`（`4.99× / -80.0%`）**，Prometheus `external_prefix_cache_hit_rate = 63.86%` 逼近 `64.00%` 理论上界。
+  （`shared_offload_region.py:314` 对应改调 `musaHostUnregister`）。
+- **Phase 5.5 独立最小复现与多卡实证**（离线脚本 `phase5_closer/repros/bug13_musart_repro.py` 及日志 `bug13_musart_repro.log`）：在 `torch=2.11.0.post1, torch_musa=2.11.0.post1+b431668` 下实证 `hasattr(torch_musa, 'cudart') == False` 且 `torch.musa.cudart()` 必抛 `AttributeError`，而 `torch_musa.musart().musaHostRegister(ptr, 16 MiB, 0)` 与 `musaHostUnregister(ptr)` 均精确返回 **`<musaError.success: 0>`（`int=0`）**。打入 2 行补丁后，单卡 `Qwen3-8B`（`10B`）复访 TTFT P50 提速 **`4.99×`**（`2872.21 → 575.68 ms`，`external_prefix_cache_hit_rate = 63.86%`）；Phase 5 进一步推至 8 卡 `DP=1/4/8`（`11A`，锁页封顶 `128 GiB ≤ 160 GiB`）取得 **`7.46× / 7.39× / 7.31×`** 复访 TTFT 与 **`99.74%`** 线性扩展，并在 `Qwen3-30B-A3B DP=8 EP=8 + Topo-EPLB` 统一联跑（`11B`）叠加获 **`5.40×`** 复访 TTFT 与 **`+36.5%`** 吞吐。
 
 ---
 
@@ -225,8 +228,28 @@
 
 ## 15. `vLLM-MUSA 0.29.1`：默认 `block_size=16` 触发 `16 % 32 != 0` 静默回退纯 Python 循环
 
-- **现象**：在 MTT S4000（`mp_22` 架构）上通过 Python API 启动 `vLLM`（如 `LLM(model=...)` 未显式指定 `block_size`）时，PagedAttention 默认使用 `block_size=16`。由于 `mp_22` 原生 C++ `mp22_flash_attn_varlen_func` 仅支持 `page_size in (32, 64)`，触发 `16 % 32 != 0` 约束异常后，`flash_attn/vllm_interface.py` 捕获异常并**静默回退到纯 Python 逐序列循环注意力实现**，无显式崩溃但推理吞吐暴跌 **`18.5×–42×`**。
-- **工程修复与实测效果**：在 `vLLM` 初始化阶段显式传入 **`block_size=32`**（实装于配套仓库 `disagg-grpo-sys/src/disagg_grpo/dual_engine.py:372`），立刻恢复原生 C++ `mp22_flash_attn_varlen_func` 核函数，推动 8 卡活体 `vLLM V1` Rollout 聚合吞吐跃升至 **`584.1–732.8 tok/s`**（较 Phase-3 原生 PyTorch Rollout 提速 **`2.07×–2.64×`**）。建议 `vllm-musa` 在 `MusaPlatform` 默认将 `block_size` 下限对齐至 `32` 并对回退纯 Python 路径输出显式告警。
+- **现象与精准源码定位**（实测文件 `/usr/local/lib/python3.10/dist-packages/flash_attn/vllm_interface.py`）：
+  1. 在 MTT S4000（`mp_22` 架构）上通过 Python API 启动 `vLLM` 未显式指定 `block_size` 时，默认 `block_size=16`；
+  2. `flash_attn/vllm_interface.py:L581-587`（及 `L593-599`）进入 `flash_attn_varlen_func` 的 `try:` 块并检测到 `page_size=16 not in (32, 64)`，随后调用 `_get_new_kv_cache(..., new_p_size=32)`；
+  3. `flash_attn/vllm_interface.py:L84-87` 执行 `old_size % new_p_size != 0` 整除校验，直接抛出 `ValueError: new_p_size (32) must divide old page size (16)`；
+  4. `flash_attn/vllm_interface.py:L605-614` 的 `except Exception as e:` 捕获该异常且**连告警 `print` 都被注释掉（`L613`）**，完全静默回退至纯 Python 逐序列循环 `flash_attn_varlen_ref`，无报错但推理吞吐暴跌。
+- **Phase 5.5 独立最小复现实证与修复效果**（离线脚本 `phase5_closer/repros/bug15_blocksize16_repro.py` 及日志 `bug15_blocksize16_repro.log`，单卡 GPU 0 `Qwen3-8B`，4 条 prompt × 128 tok，`ignore_eos=True`，双隔离进程严格对照）：
+  - `block_size=16`（默认）：`init = 74.611 s`，`gen_wall = 40.534 s`（512 tok），输出吞吐仅 **`12.631 tok/s`**；
+  - `block_size=32`（修复）：`init = 39.578 s`，`gen_wall = 5.399 s`（512 tok），输出吞吐跃升至 **`94.837 tok/s`**（单卡 4 提示独立复现净提速 **`7.51×`**，且生成前缀完全一致）；
+  - 在大并发 8 卡活体 `vLLM V1` GRPO Rollout（`disagg-grpo-sys/src/disagg_grpo/dual_engine.py:372` 显式设 `block_size=32`）下，相对纯 Python 逐序列循环回退的提速进一步放大至 **`18.5×–42×`**，推动活体 Rollout 聚合吞吐达 **`584.1–732.8 tok/s`**（较 Phase-3 原生 PyTorch Rollout 提速 **`2.07×–2.64×`**）。建议 `vllm-musa` 在 `MusaPlatform` 默认将 `block_size` 下限对齐至 `32` 并对回退纯 Python 路径输出显式告警。
+
+---
+
+## 16. `torch_musa 2.11`：`PYTORCH_MUSA_ALLOC_CONF=expandable_segments:True` 在 `vLLM` 模型加载阶段静默损坏显存权重
+
+- **现象**：在 Phase 5.5 对 `DP=8 EP=8 + Topo-EPLB + V1 CPU KV Offload` 统一栈（48 层 `Qwen3-30B-A3B`）执行 6 会话 × 2 轮生成质量抽检时，首次运行（携带 `PYTORCH_MUSA_ALLOC_CONF=expandable_segments:True`）所有请求均返回 HTTP 200 且 Prometheus 显示 Turn-2 `external_prefix_cache_hit_rate = 97.36%`、TTFT 提速 `3.63×`，但**全部 6 个会话在 Turn 1 冷启动与 Turn 2 复访中均输出崩溃乱码**（Session 0–4 全为重复 `locklocklock...`，Session 5 全为 `!!!!...`，离线日志见 `phase5_closer/logs/11b_quality_spotcheck.log`）。
+- **根因定位（逐层前向 Hook 二分取证）**：
+  1. 排查确认 Turn 1（完全未触发 L2 CPU KV 恢复）即已产出乱码，排除了 `CPU KV Offload`、`Topo-EPLB` 路由表与 `block_size=32` 嫌疑；
+  2. 对 48 层模型逐层挂载前向 hook 做二分排查，将首个激活发散点精确定位到 **Layer 12**；
+  3. 直接比对磁盘 safetensors 分片与加载至 MTT S4000 显存中的 BF16 权重张量，证实 **`model.layers.12.input_layernorm.weight` 在磁盘上为正常真值 `0.2471`，而在启用 `expandable_segments:True` 加载入 MUSA 显存后被静默篡改为 `2.102e37`**——表明 `torch_musa 2.11` 的 `expandable_segments:True` 虚拟内存分段扩展分配器在 `vLLM` 多 GB 权重连续加载/切分路径下存在显存页映射/写回损坏 Bug。
+- **修复与验收实证**（归档于 [11b_quality_spotcheck.json](../results/s4000_8gpu/phase5_multi_gpu_kv/11b_quality_spotcheck.json) 及离线日志 `phase5_closer/logs/11b_quality_spotcheck_clean.log`）：
+  - **操作规范**：在 `MTT S4000 / torch_musa 2.11` 上运行 `vLLM` 加载模型时，**严禁设置 `PYTORCH_MUSA_ALLOC_CONF=expandable_segments:True`**（已同步固化至 `run_11b_quality_spotcheck.py:L149` 警示注释）。
+  - **恢复验证**：移除该环境变量后，完全同一套 8 卡 `DP=8 EP=8 + Topo-EPLB + V1 CPU KV Offload` 集群即刻恢复健康，Math/Code（`is_prime(n)` 实现 + `O(√n)` 复杂度与埃氏筛）、English（CPU KV Offload 与 `session-sticky routing`）及 Chinese（`Topo-EPLB` 与 CPU KV Offload 协同收益）**全部 6 会话 × 2 轮输出 100% 语义连贯准确**，同时保持 Turn-2 **`external_prefix_cache_hit_rate = 97.50%`** 与 **`2.81×` TTFT 提速**（`3,169.41 → 1,127.16 ms`）。建议向 `MooreThreads/torch_musa` 提报权重加载校验和对比最小复现 Issue。
 
 ---
 
@@ -258,4 +281,4 @@
 2. **PR-2（面向 `vllm-musa` / 摩尔线程开源生态）**：
    - 标题：`[MUSA][MoE-EP] Add deduplicated McclAll2All backend, fix S4000 EP GEMV & libmccl discovery, and add Qwen3-30B-A3B & ERNIE-4.5 tuned configs`
    - 范围：`mccl_all2all.py` 及后端注册文件、`triton_moe.py`（Bug #10 修复）、`utils/nccl.py`（Bug #8 修复）、以及 [configs/vllm_moe/](../configs/vllm_moe/) 11 份 `Qwen3-30B-A3B`（含 `E=16..24,N=768` 与 `E=128,N=96/192`）+ [configs/vllm_moe_ernie45/](../configs/vllm_moe_ernie45/) 2 份 `ERNIE-4.5`（`E=8/10,N=1536`）共 13 份 S4000 Triton 调优配置。
-   - **PR-3（极简高合并率补丁 → `vllm-project/vllm` / `vllm-musa`）**：独立提交 [patches/vllm_029_musa_kv_offload_musart.patch](../patches/vllm_029_musa_kv_offload_musart.patch)（Bug #13，2 处 `cudart → musart` 兼容分支，解锁 `4.99×` 复访 TTFT），并同步向 `vllm-musa` 提报 Bug #14（MLA `return_softmax_lse`）与 Bug #15（`MusaPlatform` 默认 `block_size=32` 防静默 Python 回退）Issue；向 `torch_musa` 提报 4 份附最小复现脚本的 Issue（Bug #3 `grouped_mm` 0-token 脏梯度、Bug #4 `muBLAS` INT32 溢出、Bug #6 DCP `cudart`/设备名匹配、Bug #7/#9/#11 `RING_LL` 锁定 & Piecewise Graph & Async EPLB 死锁）。
+   - **PR-3（极简高合并率补丁 → `vllm-project/vllm` / `vllm-musa`）**：独立提交 [patches/vllm_029_musa_kv_offload_musart.patch](../patches/vllm_029_musa_kv_offload_musart.patch)（Bug #13，2 处 `cudart → musart` 兼容分支，解锁 `4.99×–7.46×` 复访 TTFT），并同步向 `vllm-musa` 提报 Bug #14（MLA `return_softmax_lse`）与 Bug #15（`MusaPlatform` 默认 `block_size=32` 防 `7.51×–42×` 静默 Python 回退）Issue；向 `torch_musa` 提报 5 份附最小复现脚本的 Issue（Bug #3 `grouped_mm` 0-token 脏梯度、Bug #4 `muBLAS` INT32 溢出、Bug #5 `PR #215` MCCL 0 分片 `SIGABRT`、Bug #6 DCP `cudart`/设备名匹配、Bug #7/#9/#11 `RING_LL` 锁定 & Piecewise Graph & Async EPLB 死锁，以及 **Bug #16 `expandable_segments:True` 加载静默损坏显存权重**）。
